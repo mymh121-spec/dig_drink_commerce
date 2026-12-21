@@ -22,7 +22,7 @@ const selections = new Map();
 const names = {
   pick: "다음에 마실 한 병",
   all: "제품 둘러보기",
-  rare: "해외 한정판과 독립병입",
+  rare: "해외 한정판과 현지 제품",
   watch: "가격을 지켜보는 한 병",
   log: "내가 마신 한 병",
 };
@@ -54,7 +54,8 @@ async function call(op = "view", body = {}) {
   busy = true;
   if (op === "refresh")
     $("updates").textContent = "데일리샷·키햐·술담화와 해외 판매처, 환율을 확인하고 있습니다…";
-  $("refresh").disabled = true;
+  if (op === "fx") $("updates").textContent = "최신 기준 환율을 확인하고 있습니다…";
+  $("refresh").disabled = $("refreshFx").disabled = true;
   try {
     const res = await fetch("/api", {
       method: "POST",
@@ -79,7 +80,7 @@ async function call(op = "view", body = {}) {
     return false;
   } finally {
     busy = false;
-    $("refresh").disabled = false;
+    $("refresh").disabled = $("refreshFx").disabled = false;
   }
 }
 function choicesFor(p) {
@@ -100,17 +101,37 @@ function cheapest(p) {
       .filter((n) => n != null),
   );
 }
+function sticker(p) {
+  const shop = $("seller").value;
+  return Math.min(...(chosen(p)?.rows || [])
+    .filter((r) => (!shop || r.seller === shop) && !r.blocked && r.status !== "가격 재확인")
+    .map((r) => r.currency === "KRW" ? Number(r.price) : r.price_krw ?? Infinity));
+}
+function foreignHint(r) {
+  const amount = r.price_krw == null ? "" : "약 " + won(r.price_krw) + " · ";
+  return amount + fmt(r.price) + " " + r.currency + " 상품가 · " + r.status;
+}
+function inTargetRange(p) {
+  const b = chosen(p);
+  const total = cheapest(p);
+  return b?.ml === 700 && b.bottles === 1 && total >= 300000 && total <= 1500000;
+}
 function priceHint(p, shop) {
   const price = cheapest(p);
+  if ($("sort").value === "sticker") {
+    const value = sticker(p);
+    if (Number.isFinite(value)) return "상품가 " + won(value) + "부터";
+  }
   if (Number.isFinite(price)) return won(price) + "부터";
   if (p.release) {
     const live = chosen(p)?.rows.find((r) => r.source === "해외 공개 페이지");
     if (!live) return "갱신 전";
     if (live.blocked || live.status === "가격 재확인") return live.status;
-    const stock = live.available === true ? "재고 표시" : live.status;
-    return `${fmt(live.price)} ${live.currency} 표시가 · ${stock}`;
+    return foreignHint(live);
   }
   if (!shop) {
+    const foreign = chosen(p)?.rows.find((r) => r.price_krw != null && !r.blocked && r.status !== "가격 재확인");
+    if (foreign) return foreignHint(foreign);
     if (p.bottles.some((b) => b.rows.length)) return "가격 확인 필요";
     return p.bottles.some((b) => Object.keys(b.stores).length) ? "갱신 전" : "견적 없음";
   }
@@ -118,6 +139,7 @@ function priceHint(p, shop) {
   if (!quote) return "갱신 전";
   if (quote.status === "수령 미확인" && quote.method === "픽업" && quote.currency === "KRW")
     return won(quote.price) + " · 매장 확인";
+  if (quote.price_krw != null && !quote.blocked && quote.status !== "가격 재확인") return foreignHint(quote);
   return quote.status;
 }
 function render() {
@@ -137,19 +159,26 @@ function render() {
     .filter(Boolean)
     .join(" / ");
   $("fx").innerHTML =
-    Object.entries(data.rates)
-      .map(
-        ([code, r]) =>
-          `<span>${code} ${fmt(r.rate)}원 · ${esc(r.source)} ${esc(r.day)}${r.failed ? " (참고용)" : ""}</span>`,
-      )
-      .join("") || `갱신 시 국내 9건 · 해외 ${data.overseas_count}건 · 환율 4종 조회`;
+    data.currencies
+      .filter((code) => data.rates[code])
+      .map((code) => {
+        const r = data.rates[code];
+        return `<span><b>${esc(code)} ${fmt(r.rate)}원${r.failed ? " (참고용)" : ""}</b>${esc(r.source)} · ${esc(r.day)}</span>`;
+      })
+      .join("") || `갱신 시 국내 9건 · 해외 ${data.overseas_count}건 · 환율 ${data.currencies.length}종 조회`;
   if ($("seller").options.length === 1) {
     const names = new Set(data.items.flatMap((p) => p.bottles.flatMap((b) => Object.keys(b.stores))));
     for (const name of names) $("seller").add(new Option(name, name));
   }
   const rare = data.items.filter((p) => p.release);
+  if ($("marketCountry").options.length === 1) {
+    for (const m of data.markets) $("marketCountry").add(new Option(m, m));
+  }
+  const market = tab === "rare" ? $("marketCountry").value : "";
   for (const option of $("seller").options)
-    option.hidden = tab === "rare" && option.value !== "" && !rare.some((p) => p.release.seller === option.value);
+    option.hidden = tab === "rare" && option.value !== "" && !rare.some((p) =>
+      p.release.seller === option.value && (!market || p.release.market === market),
+    );
   document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
   let rows =
     tab === "pick"
@@ -158,21 +187,25 @@ function render() {
           (p) =>
             tab === "all" ||
             (tab === "rare" && p.release &&
+              (!market || p.release.market === market) &&
+              (!$("targetRange").checked || inTargetRange(p)) &&
               (!$("kind").value || p.release.kind === $("kind").value) &&
               (!$("gap").checked || !p.release.domestic)) ||
             (tab === "log" && p.tasted) ||
             (tab === "watch" && p.bottles.some((b) => b.target)),
         );
   rows = rows.filter((p) =>
-    [p.name, p.original, p.country, p.category, p.release?.seller, p.release?.kind, ...p.tags].join(" ").toLowerCase().includes(query),
+    [p.name, p.original, p.country, p.category, p.release?.market, p.release?.seller, p.release?.kind, ...p.tags].join(" ").toLowerCase().includes(query),
   );
   if ($("seller").value) rows = rows.filter((p) => choicesFor(p).length);
   rows = filtered(rows);
   if (tab === "rare") {
-    $("summary").textContent = `${rows.length}종 · 국내 견적 유무는 이 앱에 등록된 같은 규격 기준입니다.`;
-    rows.sort((a,b) => Number(a.release.domestic) - Number(b.release.domestic));
+    $("summary").textContent = `${rows.length}종 · 원화 상품가는 환율 기준 추정치입니다. 국제 운임과 한국 세금은 별도입니다.`;
+    rows.sort((a, b) => Number(a.release.domestic) - Number(b.release.domestic)
+      || data.markets.indexOf(a.release.market) - data.markets.indexOf(b.release.market));
   }
   if ($("sort").value === "low") rows.sort((a, b) => cheapest(a) - cheapest(b));
+  if ($("sort").value === "sticker") rows.sort((a, b) => sticker(a) - sticker(b));
   current = rows.find((p) => p.id === selected) || rows[0];
   selected = current?.id || "";
   $("list").innerHTML =
@@ -182,7 +215,7 @@ function render() {
         const active = chosen(p);
         const amount = esc(priceHint(p, shop));
         const info = p.release && tab === "rare"
-          ? `${p.release.kind} · ${active.ml}mL · ${active.abv_tenths/10}% · ${p.release.outturn}병`
+          ? [p.release.market, p.release.kind, active.ml + "mL", active.abv_tenths / 10 + "%", p.release.outturn && p.release.outturn + "병"].filter(Boolean).join(" · ")
           : shop
           ? shop + " · " + active.ml + "mL"
           : [...new Set(p.reasons.filter((r) => r.positive).map((r) => r.term))].join(" · ");
@@ -190,7 +223,7 @@ function render() {
       })
       .join("") || '<p class="empty">표시할 제품이 없습니다.</p>';
   if (!current) {
-    const text = tab === "rare" ? "조건에 맞는 한정판이 없습니다. 병입 유형 또는 판매처를 변경하세요." : query
+    const text = tab === "rare" ? ($("targetRange").checked ? "조건에 맞는 총액이 없습니다. 총액 필터를 해제하면 배송비나 세금 확인 전인 상품도 볼 수 있습니다." : "조건에 맞는 제품이 없습니다. 판매 국가, 유형 또는 판매처를 변경하세요.") : query
       ? "다른 검색어를 입력해 보세요."
       : tab === "pick"
         ? "추천할 근거가 부족해요. 좋아한 향을 기록하거나 전체 제품을 확인하세요."
@@ -208,10 +241,15 @@ function art(i) {
   return `<div class="art ${["", "alt", "cool"][i % 3]}"><svg viewBox="0 0 72 130" aria-hidden="true"><ellipse cx="37" cy="120" rx="29" ry="5" fill="#241200" opacity=".13"/><path d="M28 11h16v26Q44 42 55 47Q61 50 61 60V112Q61 120 53 120H19Q11 120 11 112V60Q11 50 17 47Q28 42 28 37Z" fill="${color}" stroke="#352b20" stroke-width="1.6"/><rect x="26" y="5" width="20" height="16" rx="2" fill="#302d21"/><path d="M27 14h18M14 109H58" stroke="#f0cb7d" stroke-width="2"/><path d="M32 23V38Q32 45 22 49Q17 53 17 61V103" fill="none" stroke="#fff" opacity=".3" stroke-width="3"/><path d="M12 64L36 58 60 64V98L36 103 12 98Z" fill="#fff4d8"/><circle cx="36" cy="75" r="8" fill="${color}"/><path d="M21 88H51M26 93H46" stroke="#897344" stroke-width="2"/></svg></div>`;
 }
 function priceRow(r, i) {
-  const amount = r.total_krw == null ? fmt(r.price) + " " + r.currency : won(r.total_krw);
-  const subtype = r.total_krw == null ? "상품 표시가 · 총액 보류" : "100mL당 " + won(r.per_100ml);
+  const original = fmt(r.price) + " " + r.currency;
+  const converted = r.price_krw == null ? "" : "약 " + won(r.price_krw);
+  const amount = r.total_krw == null ? converted || original : won(r.total_krw);
+  const subtype = r.total_krw == null
+    ? (converted ? original + " · " : "") + "상품가 · 총액 보류"
+    : "100mL당 " + won(r.per_100ml);
+  const action = r.method === "직배송" ? "세금 계산 · 견적 입력" : r.method === "현지 판매" ? "배대지 견적 입력" : "확인한 가격 입력";
   const tiles = [
-    ["상품가", fmt(r.price) + " " + r.currency],
+    ["상품가", original + (converted ? " · " + converted : "")],
     ["배송비", fmt(r.shipping) + (r.shipping == null ? "" : " " + r.currency)],
     ["환율", fmt(r.krw_per_unit) + (r.krw_per_unit == null ? "" : "원")],
     [r.tax ? "세금 외 비용" : "추가 비용", r.included ? "포함" : won(r.extras_krw)],
@@ -219,7 +257,7 @@ function priceRow(r, i) {
   return `<details class="prices"><summary><div><b>${esc(r.seller)} · ${esc(r.region)}</b><small>${esc(r.method)} · ${esc(r.source)} · ${esc(r.checked_at ? r.checked_at.slice(0, 16).replace("T", " ") : r.observed)}</small></div>${badge(r.status, r.status === "예산 이내" ? "" : r.status === "예산 초과" ? "warn" : "dim")}<div class="money"><strong>${esc(amount)} ﹀</strong><small>${esc(subtype)}</small></div></summary>
  <div class="cost"><div class="tiles">${tiles.map(([k, v]) => `<div><small>${k}</small>${esc(v)}</div>`).join("")}</div>
  ${r.tax ? taxSummary(r.tax) : ""}<p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
- <div class="row">${link(r.url, "판매처에서 확인")}${deliveryLink(r)}<button data-quote="${i}">${r.method === "직배송" ? "세금 계산 · 견적 입력" : "확인한 가격 입력"}</button></div></div></details>`;
+ <div class="row">${link(r.url, "판매처에서 확인")}${deliveryLink(r)}${r.method === "현지 문의" ? "" : `<button data-quote="${i}">${action}</button>`}</div></div></details>`;
 }
 function storeLinks(b) {
   const links = Object.entries(b.stores);
@@ -233,11 +271,11 @@ function channelSummary(rows) {
   const prices = valid.filter((r) => (r.source === "가상") === sample);
   const local = prices.find((r) => r.currency === "KRW" && ["픽업", "국내 택배"].includes(r.method));
   if (!local) return "";
-  const overseas = prices.find((r) => r.method === "직배송");
+  const overseas = prices.find((r) => ["직배송", "배대지"].includes(r.method));
   if (!overseas) {
     const pending = rows.some(
       (r) =>
-        r.method === "직배송" &&
+        ["직배송", "배대지", "현지 판매"].includes(r.method) &&
         (r.source === "가상") === sample &&
         r.total_krw == null &&
         r.available !== false &&
@@ -254,10 +292,10 @@ function channelSummary(rows) {
 }
 function releaseSummary(r) {
   if (!r) return "";
-  return `<section class="release"><b>${esc(r.kind)} · ${r.outturn}병 한정</b> &nbsp;
+  return `<section class="release"><b>${esc(r.market)} · ${esc(r.route)} · ${esc(r.kind)}${r.outturn ? " · " + r.outturn + "병 한정" : ""}</b> &nbsp;
     ${badge(r.domestic ? "국내 견적 있음" : "국내 견적 없음", "dim")}
     <small>국내 견적은 이 앱에 등록된 같은 규격 기준입니다. 배송 가능 여부와 최종 운임은 결제 전에 확인하세요.</small>
-    ${link(r.shipping_url, "한국 배송 안내")}${link(r.spec_url, "병입 정보")}</section>`;
+    ${link(r.shipping_url, "판매처 배송 안내")}${link(r.spec_url, "병입 정보")}</section>`;
 }
 function historySummary(b) {
   const t = b.trend;
@@ -333,7 +371,11 @@ $("detail").addEventListener("click", (e) => {
   if (d.edit) tasteForm(data.entries.find((r) => r.id === Number(d.edit)));
 });
 $("search").oninput = render;
-$("kind").onchange = $("gap").onchange = render;
+$("kind").onchange = $("gap").onchange = $("targetRange").onchange = render;
+$("marketCountry").onchange = () => {
+  $("seller").value = $("kind").value = $("search").value = selected = "";
+  render();
+};
 $("seller").onchange = () => {
   criteria = null;
   changeTab(tab === "rare" ? "rare" : "all", "", true);
@@ -341,6 +383,7 @@ $("seller").onchange = () => {
 $("sort").onchange = render;
 $("budget").onchange = () => call();
 $("refresh").onclick = () => call("refresh");
+$("refreshFx").onclick = () => call("fx");
 $("reset").onclick = () => call("reset");
 $("journal").onclick = () => $("journals").click();
 $("offers").onclick = () => $("json").click();
@@ -471,13 +514,13 @@ function offerForm(r = {}) {
   form(
     "한 병 견적 · " + current.name,
     (r.source === "해외 공개 페이지" ? r.note + " " : "") +
-      "모르는 비용은 비우고 무료일 때만 0을 적으세요. 해외 견적은 현지 세금·내륙 운임을 상품가에, 국제 운임·보험료는 배송비에 입력하세요.",
+      "모르는 비용은 비우고 무료일 때만 0을 적으세요. 해외 견적은 현지 세금·내륙 운임을 상품가에, 국제 운임·보험료는 배송비에 입력하세요. 배대지는 주류 취급과 한국 수령이 가능한지 먼저 확인하세요.",
     specFields(bottle) +
       input("seller", "판매처", r.seller, "required") +
-      input("region", "지점 또는 배송 지역", r.region === "매장 미선택" ? "" : r.region, "required") +
+      input("region", "지점 또는 배송 지역", r.region === "매장 미선택" || r.method === "현지 판매" ? "" : r.region, "required") +
       input("url", "상품 출처 (https)", r.url, 'type="url" required') +
-      dropdown("method", "수령 방식", ["픽업", "국내 택배", "직배송"], r.method) +
-      dropdown("currency", "통화", ["KRW", "USD", "EUR", "GBP", "JPY"], r.currency) +
+      dropdown("method", "수령 방식", ["픽업", "국내 택배", "직배송", "배대지"], r.method === "현지 판매" ? "배대지" : r.method) +
+      dropdown("currency", "통화", ["KRW", ...data.currencies], r.currency) +
       input("price", "상품가", r.price, decimal + " required") +
       input("shipping", "배송비 (상품과 같은 통화)", r.shipping, decimal) +
       input(

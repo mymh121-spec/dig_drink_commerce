@@ -10,7 +10,7 @@ from . import engine
 from .adapters import market, rates
 from .adapters.drink import Journal, catalog, example
 from .adapters.offers import parse_offers, parse_row
-from .adapters.releases import RELEASES
+from .adapters.releases import COUNTRIES, RELEASES
 from .comparison import Bottle, batch, group_quotes
 from .storage import key
 
@@ -18,7 +18,7 @@ from .storage import key
 class Session:
     def __init__(self, store):
         self.store = store
-        self.initial_budget = 150000
+        self.initial_budget = 1_500_000
         self.journal = Journal()
         self.imported = []
         self.errors = []
@@ -49,6 +49,22 @@ class Session:
         refs = [r for r in market.reference_pairs() if (r.bottle, r.url) not in urls]
         return [rates.apply_rate(row, prices, failed) for row in [*current.values(), *refs]]
 
+    def update_rates(self, refreshed=None):
+        if refreshed is None:
+            refreshed = rates.refresh()
+            self.message = f"환율 {len(refreshed)}종 갱신 · 상품 표시가는 이전 조회 기준"
+            self.errors = []
+        cached, _ = self.store.rates()
+        # A slower fallback provider must not replace a newer valid observation.
+        refreshed = {
+            code: cached[code] if code in cached and rate.day < cached[code].day <= date.today() else rate
+            for code, rate in refreshed.items()
+        }
+        self.store.set_rates(refreshed)
+        missing = set(rates.CODES) - set(refreshed)
+        if missing:
+            self.errors.append("환율 갱신 실패 · " + ", ".join(sorted(missing)))
+
     def update(self):
         with ThreadPoolExecutor(max_workers=3) as pool:
             overseas = pool.submit(market.refresh_overseas)
@@ -57,11 +73,8 @@ class Session:
             local, errors = domestic.result()
             foreign, warnings = overseas.result()
         live = local + foreign
-        self.store.set_rates(refreshed)
         self.errors = errors + warnings
-        missing = set(rates.CODES) - set(refreshed)
-        if missing:
-            self.errors.append("환율 갱신 실패 · " + ", ".join(sorted(missing)))
+        self.update_rates(refreshed)
         stale = [
             replace(r, blocked="조회 실패 · 이전 참고가")
             for r in self.store.offers()
@@ -120,6 +133,8 @@ class Session:
             self.message = "견적을 이 PC에 저장했습니다."
         elif op == "refresh":
             self.update()
+        elif op == "fx":
+            self.update_rates()
         elif op == "dismiss":
             self.store.dismiss(int(request["id"]))
         elif op in ("watch", "taste"):
@@ -172,6 +187,7 @@ class Session:
             )
         ]
         links = market.storefronts()
+        fx, failed = self.store.rates()
         specs = list(dict.fromkeys([*links, *(q.bottle for q in quotes), *saved_specs]))
         by_product = {}
         for spec in specs:
@@ -185,6 +201,7 @@ class Session:
                 for i in grouped.get(b, []):
                     data = vars(quotes[i]).copy()
                     data.pop("bottle")
+                    data["price_krw"] = rates.display_krw(quotes[i], failed)
                     rows.append({**data, **vars(results[i])})
                 rows.sort(key=lambda x: (x["total_krw"] is None, x["total_krw"] or 0))
                 if release and b == release.bottle:
@@ -217,9 +234,10 @@ class Session:
                     "country": product.country,
                 }
             )
-        fx, failed = self.store.rates()
         return {
             "engine": engine.backend(),
+            "markets": COUNTRIES,
+            "currencies": rates.CODES,
             "overseas_count": sum(map(len, market.LISTINGS.values())),
             "budget": budget,
             "day": date.today().isoformat(),

@@ -10,7 +10,7 @@ from .. import engine
 from .drink import catalog
 
 KCS = "https://www.customs.go.kr/kcs/ad/tax/BuyTaxCalculation.do?mi=2853"
-CODES = ("USD", "EUR", "GBP", "JPY")
+CODES = ("USD", "EUR", "GBP", "JPY", "TWD")
 SPIRITS = {"위스키", "진", "럼", "일반 증류주", "리큐르"}
 # Basic tariff option in the KCS calculator, not a preferential or guaranteed applied rate.
 BASIC = {"위스키": 30, "와인": 30}
@@ -24,6 +24,8 @@ def parse_rates(text):
                 rf'^\s*xList\["{code}"\]\s*=\s*"([0-9]{{1,6}}(?:\.[0-9]{{1,6}})?)"\s*;', text, re.MULTILINE
             )
         )
+        if code == "TWD" and not values:
+            continue
         if len(values) != 1 or Decimal(next(iter(values))) <= 0:
             raise ValueError("관세청 환율 표기가 변경됐습니다. 직접 입력하세요.")
         rates[code] = values.pop()

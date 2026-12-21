@@ -48,7 +48,8 @@ def demo(budget: int):
                 print(f"  {row.seller} · {row.status}{cost}")
 
 
-def report(state, price_order=False, seller=None, rare=False):
+def report(state, price_order=False, seller=None, rare=False, country=None):
+    rare = rare or bool(country)
     print("처리 엔진 ·", state["engine"])
     print(("가상 시음 · " if state["sample"] else "") + state["summary"])
     for warning in state["errors"]:
@@ -83,7 +84,9 @@ def report(state, price_order=False, seller=None, rare=False):
                 picks.append(dict(item, bottles=bottles))
     if rare:
         picks = [p for p in (picks if seller else items.values()) if p["release"]]
-        picks.sort(key=lambda p: p["release"]["domestic"])
+        if country:
+            picks = [p for p in picks if p["release"]["market"] == country]
+        picks.sort(key=lambda p: (p["release"]["domestic"], state["markets"].index(p["release"]["market"])))
     if price_order:
         picks.sort(key=cost)
     for item in picks:
@@ -102,8 +105,12 @@ def report(state, price_order=False, seller=None, rare=False):
         )
         if release := item["release"]:
             domestic = "있음" if release["domestic"] else "없음"
-            print(f"  {release['kind']} · {release['outturn']}병 한정 · 앱 내 국내 견적 {domestic}")
-            print("  한국 배송 안내", release["shipping_url"])
+            count = f" · {release['outturn']}병 한정" if release["outturn"] else ""
+            print(
+                f"  {release['market']} · {release['route']} · {release['kind']}{count} · 앱 내 국내 견적 {domestic}"
+            )
+            if release["shipping_url"]:
+                print("  판매처 배송 안내", release["shipping_url"])
         if not item["bottles"]:
             print("  견적 없음")
         for bottle in item["bottles"]:
@@ -134,6 +141,7 @@ def report(state, price_order=False, seller=None, rare=False):
                     row["region"],
                     row["price"],
                     row["currency"],
+                    f"상품가 약 {row['price_krw']:,}원" if row["price_krw"] is not None else "",
                     (f"일반 배송비 {row['shipping']:,}원" if row["shipping"] is not None else "배송비 미확인")
                     if row["method"] == "국내 택배"
                     else row["method"],
@@ -150,15 +158,18 @@ def report(state, price_order=False, seller=None, rare=False):
 def main():
     from .adapters.market import storefronts
     from .adapters.offers import parse_offers
+    from .adapters.releases import COUNTRIES
     from .service import Session
     from .storage import Store, default_db
 
     parser = argparse.ArgumentParser(description="시음 기록으로 추천받은 한 병의 구매 비용 비교")
-    parser.add_argument("--budget", type=int, default=150000, help="한 병 예산(원)")
+    parser.add_argument("--budget", type=int, default=1_500_000, help="한 병 예산(원)")
     parser.add_argument("--journal", nargs="+", type=Path, help="읽을 TXT·MD 파일")
     parser.add_argument("--offers", type=Path, help="UTF-8 견적 JSON")
     parser.add_argument("--market", action="store_true", help="출처와 함께 추천 상품 표시")
-    parser.add_argument("--rare", action="store_true", help="해외 한정판과 독립병입만 표시")
+    parser.add_argument("--rare", action="store_true", help="해외 한정판과 현지 제품 표시")
+    parser.add_argument("--country", choices=COUNTRIES, help="해외 탐색에서 판매 국가 선택")
+    parser.add_argument("--fx", action="store_true", help="상품 조회 없이 환율만 갱신")
     parser.add_argument("--refresh", action="store_true", help="고정된 공개 상품과 환율 조회")
     parser.add_argument(
         "--seller",
@@ -181,6 +192,8 @@ def main():
             args.refresh,
             args.market,
             args.rare,
+            args.country,
+            args.fx,
             args.price_order,
             args.db,
             args.seller,
@@ -195,6 +208,8 @@ def main():
             session.load(args.journal)
         if args.refresh:
             session.update()
+        elif args.fx:
+            session.update_rates()
         if args.offers:
             try:
                 session.imported, errors = parse_offers(args.offers.read_bytes())
@@ -205,7 +220,7 @@ def main():
             from .server import serve
 
             return serve(session, not args.no_open, args.port)
-        report(session.view(args.budget), args.price_order, args.seller, args.rare)
+        report(session.view(args.budget), args.price_order, args.seller, args.rare, args.country)
     finally:
         store.close()
 

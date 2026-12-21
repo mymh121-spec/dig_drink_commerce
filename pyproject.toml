@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "dig-drink-commerce"
-version = "0.9.0"
+version = "0.10.0"
 description = "Local tasting recommendations with comparable one-bottle quotes"
 readme = "README.md"
 requires-python = ">=3.10"

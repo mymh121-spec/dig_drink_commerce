@@ -75,17 +75,19 @@ class ReleaseTests(unittest.TestCase):
         store = Store()
         self.addCleanup(store.close)
         s = Session(store)
-        s.store.save([read(r) for r in RELEASES.values()])
+        s.store.save([read(r) for r in RELEASES.values() if r.seller in (WB, GLEN, ONLINE)])
         state = s.view(10000000)
-        self.assertEqual(state["overseas_count"], 14)
+        self.assertEqual(state["overseas_count"], 28)
         items = [p for p in state["items"] if p["release"]]
-        self.assertEqual(len(items), 10)
+        self.assertEqual(len(items), 24)
         for p in items:
             r = RELEASES[p["id"]]
             self.assertEqual(drink.match(p["name"]).catalog_id, r.id)
             self.assertEqual(drink.match(p["original"]).catalog_id, r.id)
             self.assertEqual(market.storefronts()[r.bottle], {r.seller: r.url})
             self.assertEqual(p["release"]["domestic"], False)
+            if r.seller not in (WB, GLEN, ONLINE):
+                continue
             self.assertTrue(p["release"]["shipping_url"].startswith("https://"))
             self.assertEqual(len(p["bottles"]), 1)
             b = p["bottles"][0]

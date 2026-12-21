@@ -279,7 +279,7 @@ LISTINGS = {
     ),
     **{
         shop: tuple((r.bottle, r.title, r.url) for r in releases.RELEASES.values() if r.seller == shop)
-        for shop in releases.SHIPPING
+        for shop in releases.SELLER_COUNTRIES
     },
 }
 
@@ -300,7 +300,7 @@ def read_overseas(shop, listing, html, today):
     bottle, name, url = listing
     page = Page()
     page.feed(html)
-    if shop in releases.SHIPPING:
+    if shop in releases.SELLER_COUNTRIES:
         release = releases.RELEASES[bottle.catalog_id]
         if (shop, listing) != (release.seller, (release.bottle, release.title, release.url)):
             raise ValueError("등록된 상품과 불일치")
@@ -398,7 +398,7 @@ def _refresh_shop(shop):
 
 def refresh_overseas():
     offers, errors = [], []
-    with ThreadPoolExecutor(max_workers=len(LISTINGS)) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         for rows, issues in pool.map(_refresh_shop, LISTINGS):
             offers.extend(rows)
             errors.extend(issues)

@@ -8,11 +8,11 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from ..comparison import Bottle, Offer
-from . import customs
+from . import customs, rates
 from .drink import catalog, match_names
 from .releases import RELEASES
 
-CURRENCIES = ("KRW", "USD", "EUR", "GBP", "JPY")
+CURRENCIES = ("KRW", *rates.CODES)
 BOTTLES = [
     Bottle("tamnavulin-sherry-cask", "Sherry Cask Edition", 700, 400),
     Bottle("redbreast-lustau", "Lustau Edition", 700, 460),
@@ -95,7 +95,7 @@ def _parse(row, resolved):
     if pid in RELEASES and bottle != RELEASES[pid].bottle:
         raise ValueError("등록된 한정판의 출시판·빈티지·캐스크·용량·도수와 일치해야 합니다.")
     method = string("method")
-    if method not in ("픽업", "직배송", "국내 택배"):
+    if method not in ("픽업", "직배송", "국내 택배", "배대지"):
         raise ValueError("method")
     c = string("currency")
     if c not in CURRENCIES or (method == "국내 택배" and c != "KRW"):

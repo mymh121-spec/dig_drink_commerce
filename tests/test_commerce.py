@@ -173,6 +173,7 @@ class MarketTests(unittest.TestCase):
             return {c: {"rate_date": DAY, "krw_per_unit": "1400"} for c in codes}
 
         with (
+            patch.object(rates, "_latest", side_effect=OSError),
             patch.object(rates.fcc, "frankfurter_fiat_rates", side_effect=OSError),
             patch.object(rates.fcc, "fiat_rates", side_effect=fx),
         ):

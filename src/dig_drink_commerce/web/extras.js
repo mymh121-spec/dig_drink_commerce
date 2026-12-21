@@ -83,12 +83,14 @@ function bindTax() {
   const clear = () => {
     revision++;
     const domestic = fields.method.value === "국내 택배";
+    const forward = fields.method.value === "배대지";
+    if (forward) fields.tax_mode.value = "manual";
     if (domestic) {
       fields.tax_mode.value = "manual";
       fields.currency.value = "KRW";
       fields.krw_per_unit.value = "";
     }
-    for (const option of fields.tax_mode.options) option.disabled = domestic && option.value !== "manual";
+    for (const option of fields.tax_mode.options) option.disabled = (domestic || forward) && option.value !== "manual";
     for (const option of fields.currency.options) option.disabled = domestic && option.value !== "KRW";
     fields.krw_per_unit.disabled = domestic;
     const manual = fields.tax_mode.value === "manual";
@@ -98,7 +100,7 @@ function bindTax() {
       .forEach((el) => (el.disabled = manual));
     $("includedLabel").hidden = !manual;
     if (!manual) fields.included.checked = false;
-    $("feeLabel").textContent = manual ? "세금과 수수료 (원)" : "세금 외 수수료만 (원)";
+    $("feeLabel").textContent = forward ? "세금·대행료·포장비 등 (원)" : manual ? "세금과 수수료 (원)" : "세금 외 수수료만 (원)";
     $("taxResult").textContent = "";
     fields.tax_confirmed.checked = false;
     $("taxReview").hidden = true;
@@ -142,6 +144,10 @@ function bindTax() {
     try {
       const fx = await requestExtra("customs");
       if (!form.isConnected || id !== revision) return;
+      if (!fx.rates[fields.currency.value]) {
+        fields.customs_rate.value = "";
+        throw new Error("해당 통화의 과세환율을 확인한 뒤 직접 입력하세요.");
+      }
       fields.customs_rate.value = fx.rates[fields.currency.value];
       fields.customs_usd.value = fx.rates.USD;
       data.day = fx.day;

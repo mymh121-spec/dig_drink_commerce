@@ -3,13 +3,16 @@
 import json
 import threading
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
 from dig_drink_commerce import engine
-from dig_drink_commerce.adapters import customs, freellmapi
+from dig_drink_commerce.adapters import customs, freellmapi, rates, world
+from dig_drink_commerce.adapters.releases import RELEASES
+from dig_drink_commerce.comparison import Offer
 from dig_drink_commerce.server import make_server
 from dig_drink_commerce.service import Session
 from dig_drink_commerce.storage import Store
@@ -25,14 +28,28 @@ def check(page, origin):
     Path(".build").mkdir(exist_ok=True)
     page.screenshot(path=".build/desktop.png", full_page=True)
     page.locator('[data-tab="rare"]').click()
-    expect(page.locator(".item")).to_have_count(10)
+    expect(page.locator(".item")).to_have_count(24)
+    expect(page.locator("#budget")).to_have_value("1500000")
+    for country, count in zip(
+        ("일본", "대만", "프랑스", "미국", "이탈리아", "스페인", "독일", "영국", "네덜란드"),
+        (2, 2, 3, 4, 1, 1, 1, 6, 4),
+        strict=True,
+    ):
+        page.locator("#marketCountry").select_option(country)
+        expect(page.locator(".item")).to_have_count(count)
+        expect(page.locator(".release")).to_contain_text(country)
+        expect(page.locator("#list")).not_to_contain_text("null병")
     expect(page.locator(".release")).to_contain_text("국내 견적 없음")
     expect(page.locator(".release a").first).to_have_attribute(
         "href", "https://shop.whiskybase.com/us/service/shipping-rates/"
     )
+    page.locator("#marketCountry").select_option("")
+    page.locator("#targetRange").check()
+    expect(page.locator(".item")).to_have_count(0)
+    page.locator("#targetRange").uncheck()
     page.locator("#gap").check()
     page.locator("#kind").select_option("독립병입")
-    expect(page.locator(".item")).to_have_count(4)
+    expect(page.locator(".item")).to_have_count(8)
     page.locator("#kind").select_option("온라인 한정판")
     expect(page.locator(".item")).to_have_count(6)
     page.locator("#seller").select_option("Whisky-Online Shop")
@@ -179,7 +196,7 @@ def check_extensions(page):
         page.locator("#analyze").click()
         expect(page.locator("#aiStatus")).to_contain_text("형식")
     expect(page.locator("#limit")).to_have_value("140000")
-    expect(page.locator("#budget")).to_have_value("150000")
+    expect(page.locator("#budget")).to_have_value("1500000")
     page.locator("#applyFilter").click()
     expect(page.locator("#apiKey")).to_have_count(0)
     expect(page.locator("#budget")).to_have_value("140000")
@@ -220,6 +237,57 @@ def check_extensions(page):
     expect(page.locator("#detail")).to_contain_text("159,120원")
 
 
+def check_forwarding(page, store):
+    item = next(r for r in RELEASES.values() if r.seller == world.US)
+    store.save(
+        [
+            Offer(
+                item.bottle,
+                item.seller,
+                "USD",
+                Decimal(140),
+                None,
+                None,
+                None,
+                True,
+                None,
+                item.url,
+                date.today(),
+                1,
+                "현지 판매",
+                "미국",
+                "해외 공개 페이지",
+                confirmed=False,
+            )
+        ]
+    )
+    page.locator('[data-tab="rare"]').click()
+    page.locator("#marketCountry").select_option("미국")
+    page.locator("#search").fill(item.cask)
+    with patch.object(
+        rates, "refresh", return_value={"USD": rates.Rate(Decimal(1400), date.today(), "테스트")}
+    ):
+        page.locator("#refreshFx").click()
+        expect(page.locator(".amount")).to_contain_text("196,000원")
+    expect(page.locator(".money")).to_contain_text("140 USD")
+    expect(page.locator(".money")).to_contain_text("총액 보류")
+    page.locator(".prices summary").click()
+    page.locator(".prices [data-quote]").click()
+    form = page.locator("#form")
+    expect(form.locator("[name=method]")).to_have_value("배대지")
+    expect(form.locator("[name=tax_mode]")).to_have_value("manual")
+    expect(form.locator("[name=tax_mode] option[value=personal]")).to_be_disabled()
+    for name, value in {"region": "가상 배송대행지", "shipping": "35", "extras_krw": "185000"}.items():
+        form.locator(f"[name={name}]").fill(value)
+    for name in ["available", "korea_delivery_or_pickup"]:
+        form.locator(f"[name={name}]").select_option(label="예")
+    form.locator("[name=confirmed]").check()
+    form.locator("[type=submit]").click()
+    expect(page.locator(".amount")).to_contain_text("430,000원")
+    page.locator("#targetRange").check()
+    expect(page.locator(".item")).to_have_count(1)
+
+
 if __name__ == "__main__":
     store = Store()
     with make_server(Session(store)) as server, sync_playwright() as playwright:
@@ -229,6 +297,7 @@ if __name__ == "__main__":
             browser = playwright.chromium.launch(channel="chrome", headless=True)
             page = browser.new_page(viewport={"width": 1366, "height": 960})
             check(page, f"http://127.0.0.1:{server.server_port}")
+            check_forwarding(page, store)
             assert "qa-placeholder" not in "\n".join(store.db.iterdump())
             browser.close()
             print("Chrome smoke test passed")

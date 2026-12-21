@@ -18,7 +18,7 @@
         ></strong>
         <nav>
           <button data-tab="pick" class="on">오늘의 추천</button><button data-tab="all">전체 제품</button
-          ><button data-tab="rare">해외 한정판</button>
+          ><button data-tab="rare">해외 탐색</button>
           <button data-tab="watch">관심 목록</button><button data-tab="log">시음 기록</button>
         </nav>
         <button id="bell">알림 <b id="count">0</b></button>
@@ -38,7 +38,7 @@
           <button
             class="solid"
             id="refresh"
-            title="등록된 국내외 상품과 환율 4종을 조회합니다"
+            title="등록된 국내외 상품과 환율 5종을 조회합니다"
           >
             가격·환율 갱신 ↻
           </button>
@@ -53,9 +53,11 @@
         >
         <select aria-label="정렬" id="sort">
           <option value="taste">취향 우선</option>
-          <option value="low">가격 낮은 순</option>
+          <option value="low">총액 낮은 순</option>
+          <option value="sticker">원화 상품가순</option>
         </select>
         <button id="filters">조건 검색 · FreeLLMAPI</button>
+        <button id="refreshFx" title="판매처를 다시 조회하지 않고 환율만 갱신합니다">환율만 갱신</button>
         <div id="fx">환율 정보</div>
       </section>
       <div id="activeFilter" hidden></div>
@@ -63,12 +65,18 @@
         <aside>
           <div class="find">
             <div id="releaseFilters" hidden>
+              <select id="marketCountry" aria-label="판매 국가">
+                <option value="">전체 판매 국가</option>
+              </select>
               <select id="kind" aria-label="병입 유형">
-                <option value="">모든 한정판</option>
+                <option value="">모든 유형</option>
                 <option>독립병입</option>
                 <option>온라인 한정판</option>
+                <option>지역 한정판</option>
+                <option>현지 제품</option>
               </select>
               <label><input type="checkbox" id="gap" /> 국내 견적 없는 제품만</label>
+              <label><input type="checkbox" id="targetRange" /> 700mL · 총액 30만~150만원만</label>
             </div>
             <select id="seller" aria-label="판매처별 제품 보기">
               <option value="">판매처별 제품 보기</option>

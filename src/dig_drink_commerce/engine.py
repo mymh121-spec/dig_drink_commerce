@@ -2,7 +2,7 @@
 
 import os
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 mode = os.getenv("DDC_ENGINE", "auto").lower()
 if mode not in {"auto", "rust", "python"}:
     raise RuntimeError("DDC_ENGINE must be auto, rust or python")

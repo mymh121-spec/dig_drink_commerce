@@ -9,6 +9,7 @@ from pathlib import Path
 from ddc_drink_core.catalog import Product
 
 from ..comparison import Bottle, Offer
+from . import world
 
 WB = "Whiskybase Shop"
 GLEN = "The GlenAllachie"
@@ -17,7 +18,16 @@ SHIPPING = {
     WB: "https://shop.whiskybase.com/us/service/shipping-rates/",
     GLEN: "https://shop.theglenallachie.com/pages/shipping-costs-and-information",
     ONLINE: "https://www.whisky-online.com/pages/delivery-information-international",
+    world.FR: "https://www.whisky.fr/en/dispatch-delivery",
+    world.US: "https://singlecasknation.com/policies/shipping-policy",
 }
+SELLER_COUNTRIES = {
+    **{seller: data[0] for seller, data in world.MARKETS.items()},
+    WB: "네덜란드",
+    GLEN: "영국",
+    ONLINE: "영국",
+}
+COUNTRIES = tuple(dict.fromkeys(SELLER_COUNTRIES.values()))
 CHECKED = "2026-12-21"
 
 
@@ -35,7 +45,7 @@ class Release:
     cask: str
     ml: int
     abv_tenths: int
-    outturn: int
+    outturn: int | None
     wbid: str
     description: str
     flavors: list[str]
@@ -46,7 +56,11 @@ class Release:
 
     @property
     def kind(self):
-        return "독립병입" if self.seller == WB else "온라인 한정판"
+        if self.seller in (WB, world.US):
+            return "독립병입"
+        if self.seller == world.ES:
+            return "현지 제품"
+        return "지역 한정판" if self.seller in world.MARKETS else "온라인 한정판"
 
     def product(self):
         return Product(
@@ -57,7 +71,7 @@ class Release:
             category="위스키",
             catalog_id=self.id,
             evidence=self.description,
-            tags=(self.kind, "싱글 캐스크"),
+            tags=(self.kind, "싱글 캐스크") if self.cask else (self.kind,),
             flavor_tags=tuple(self.flavors),
             url=self.url,
             checked_on=CHECKED,
@@ -77,7 +91,9 @@ class Release:
             "seller": self.seller,
             "outturn": self.outturn,
             "domestic": domestic,
-            "shipping_url": SHIPPING[self.seller],
+            "market": SELLER_COUNTRIES[self.seller],
+            "route": world.MARKETS[self.seller][2] if self.seller in world.MARKETS else "직배송",
+            "shipping_url": SHIPPING.get(self.seller, ""),
             "spec_url": f"https://www.whiskybase.com/whiskies/whisky/{self.wbid}" if self.wbid else "",
         }
 
@@ -169,6 +185,28 @@ def _shopify(r, products, lines, today):
 
 
 def read(release, html, page, today):
+    if release.seller in world.MARKETS:
+        country, currency, method, note = world.MARKETS[release.seller]
+        price, stock = world.read(release, html, page, today)
+        return Offer(
+            release.bottle,
+            release.seller,
+            currency,
+            price,
+            None,
+            None,
+            None,
+            stock,
+            None,
+            release.url,
+            today,
+            1,
+            method,
+            "대한민국" if method == "직배송" else country,
+            "해외 공개 페이지",
+            note=note,
+            confirmed=False,
+        )
     lines = page.lines[page.heading : page.heading + 130] if page.heading is not None else []
     if len(lines) < 4 or lines[0] != release.title:
         raise ValueError("제품명 변경")

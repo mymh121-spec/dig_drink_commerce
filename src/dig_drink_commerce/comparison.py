@@ -85,6 +85,10 @@ def _blocked(target: Bottle, offer: Offer, budget: int, today: date) -> Result |
             seller,
             "품절"
             if offer.available is False
+            else "매장 문의 전용"
+            if offer.method == "현지 문의"
+            else "한국 배송 미확인"
+            if offer.method == "현지 판매" and offer.available
             else "재고 미확인"
             if offer.available is None
             else "출시판·배송 확인",
@@ -109,7 +113,7 @@ def _blocked(target: Bottle, offer: Offer, budget: int, today: date) -> Result |
         return Result(seller, "수령 불가" if offer.korea_delivery_or_pickup is False else "수령 미확인")
     if offer.shipping is None or offer.extras_krw is None or offer.krw_per_unit is None:
         return Result(seller, "비용 미확인")
-    if offer.currency not in {"KRW", "USD", "EUR", "GBP", "JPY"} or (
+    if offer.currency not in {"KRW", "USD", "EUR", "GBP", "JPY", "TWD"} or (
         offer.currency == "KRW" and offer.krw_per_unit != 1
     ):
         raise ValueError("지원하는 통화와 원화 환율을 확인하세요.")

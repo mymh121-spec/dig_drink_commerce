@@ -225,12 +225,24 @@ footer,
 }
 #fx {
   margin-left: auto;
-  max-width: 55%;
+  max-width: 100%;
   text-align: right;
 }
+#fx:has(span) {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+  text-align: left;
+}
 #fx span {
-  display: inline-block;
-  margin-left: 12px;
+  border-left: 2px solid #bfb7a5;
+  padding-left: 10px;
+}
+#fx b {
+  display: block;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
 }
 .layout {
   display: grid;
@@ -262,6 +274,7 @@ aside {
   margin: 10px 0;
   font-size: 14px;
 }
+#targetRange,
 #gap {
   width: 16px;
   height: 16px;
@@ -281,6 +294,7 @@ aside {
 .release a {
   margin-right: 14px;
 }
+#marketCountry,
 #seller {
   margin-bottom: 8px;
   color: var(--green);
@@ -360,7 +374,8 @@ aside {
 .num {
   font: italic 22px Georgia;
   color: #a9805c;
-  min-width: 25px;
+  white-space: nowrap;
+  flex: 0 0 26px;
 }
 article {
   padding: 26px 28px;
