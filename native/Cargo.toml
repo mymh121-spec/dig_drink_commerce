@@ -1,0 +1,19 @@
+[package]
+name = "ddc-native"
+version = "0.8.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ddc_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.28.3", features = ["abi3-py310"] }
+scraper = { version = "0.24", default-features = false }
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+
+[profile.release]
+strip = "debuginfo"

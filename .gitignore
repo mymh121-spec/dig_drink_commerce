@@ -1,6 +1,10 @@
 # Local environments, generated packages, downloaded Git objects
 .venv/
 .build/
+.fast/
+native/target/
+*.pyd
+*.so
 .sources/
 dist/
 build/

@@ -1,6 +1,6 @@
 # 한 병 · dig_drink_commerce
 
-**v0.7.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업·택배와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
+**v0.8.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업·택배와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
 
 [개발 내역과 검증 기준](docs/DEVELOPMENT_PLAN.md) · [시음 메모 예제](examples/tasting.md) · [견적 예제](examples/offers.json) · [연결한 원본 커밋](sources.lock.json)
 
@@ -19,6 +19,20 @@ python.exe -X utf8 tools/bootstrap.py --fetch
 
 코드를 수정했거나 다른 버전에서 업데이트했으면 설치 명령을 다시 실행한다. 지정한 Git 객체가 형제 저장소 또는 `.sources/`에 있으면 `--fetch` 없이도 설치된다. macOS와 Linux에서는 설치에 `python3 tools/bootstrap.py --fetch`, 실행에 `.venv/bin/python -m dig_drink_commerce --ui`를 사용한다. 검증 환경은 Windows와 Python 3.10.8, uv 0.12.13, Chrome이다.
 
+## Rust 엔진
+
+`Start.cmd`는 처음 설치하거나 앱 버전이 바뀔 때 `cargo`와 `maturin`이 있으면 Rust 모듈도 빌드한다. 실행 중인 엔진은 화면 상단과 `--market` 출력에서 확인할 수 있다. 기본값 `DDC_ENGINE=auto`는 앱과 버전이 맞는 모듈을 불러오면 Rust로, 없으면 Python으로 실행한다. 어느 쪽이든 같은 시음 기록과 가격 이력을 쓴다.
+
+Rust로 직접 설치하려면 [Rust 도구 체인](https://www.rust-lang.org/tools/install)과 [maturin](https://www.maturin.rs/) 1.10 이상 2 미만을 준비하고 앱을 종료한 뒤 아래 명령을 실행한다. 첫 빌드에는 의존성을 받을 인터넷 연결이 필요하다.
+
+```powershell
+python.exe -X utf8 tools/bootstrap.py --fetch --rust
+$env:DDC_ENGINE = "rust"
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --ui
+```
+
+`rust`로 지정하면 모듈을 불러올 수 없을 때 오류를 표시한다. 같은 창에서 `$env:DDC_ENGINE = "python"`으로 바꾸면 Python으로 실행한다. 앱 설치 후 Rust 코드만 수정했다면 `python.exe -X utf8 native/build.py`로 다시 빌드한다. [다섯 기능의 처리 범위와 성능 측정](docs/DEVELOPMENT_PLAN.md#v08-rust-엔진)을 참고한다.
+
 ## 첫 번째 비교
 
 1. **시음 메모 열기**에서 [가상 기록](examples/tasting.md)이나 직접 적은 TXT·Markdown을 선택한다. 미리 보기에서 중복 수와 제품 연결을 확인하고 잘못 연결된 제품을 변경한다. 적용 전까지 기존 추천을 유지한다.
@@ -26,6 +40,16 @@ python.exe -X utf8 tools/bootstrap.py --fetch
 3. **가격·환율 갱신**을 누르거나 **견적 가져오기**에서 JSON 파일을 선택한다. 금액을 펼쳐 비용과 출처를 본다. 해외 상품은 판매처 링크에서 한국 배송 조건을 확인한 다음 **세금 계산 · 견적 입력**에서 비용을 확인하고 저장한다. 현재 자동 주문·결제는 지원하지 않는다.
 4. **목표가 설정**에서 한 병 예산과 별개로 알림 금액을 정한다. 확인된 총액이 기준 이하면 앱 안에 한 번 표시한다. 관심 해제는 0원을 입력한다. 재등록하거나 목표 금액을 바꾸면 다시 확인한다. 갱신은 앱을 사용하면서 직접 실행한다. 앱이 꺼져 있는 동안에는 조회하지 않는다.
 5. 마신 뒤 **시음 추가**에서 좋았던 향과 아쉬운 점을 따로 기록한다. 시음 기록 탭에서 정정하거나 재시음을 추가할 수 있다. 구매처 방문만으로 시음한 제품으로 분류하지 않는다.
+
+### 직구가 더 저렴한지 확인하기
+
+**한 병 가격 비교**에서 같은 규격의 국내 원화 픽업·택배 최저 총액과 해외 직배송 최저 총액의 차이를 표시한다. 직구에는 환산한 상품가·배송비와 입력한 부대비용, 자동 계산을 선택한 경우 예상 세금이 반영된다. 세금을 직접 입력할 때는 납부할 세액도 부대비용에 포함한다.
+
+직구 총액을 아직 모르면 비교 기준이 되는 국내 최저 총액을 먼저 확인한다. 예를 들어 국내 총액이 8만 원이면 배송비와 세금까지 더한 직구 총액이 8만 원 미만일 때 직구가 유리하다. 품절이나 수령 미확인 등 총액이 보류된 견적은 차액 계산에서 제외한다. 가상 견적과 실제 견적은 서로 비교하지 않는다.
+
+[가상 견적 예제](examples/matched-offers.json)의 경우 국내 최저 77,000원과 직구 92,200원을 비교한다. 해외 상품가 38달러와 배송비 15달러에 예시 환율 1,400원을 곱하고 세금을 포함한 부대비용 18,000원을 더한 값이다. 유효기간이 지난 예제를 다시 실험하려면 사본의 `observed`를 실험일로 바꾼다.
+
+![가상 견적 세 건을 같은 규격으로 묶어 비교한 화면](docs/channel.png)
 
 ## 판매처와 환율 범위
 
@@ -94,7 +118,8 @@ python.exe -X utf8 tools/bootstrap.py --fetch
 
 - Markdown은 `## 2026년 1월 3일 · 제품명` 다음 줄에 시음 본문을 쓴다. TXT는 파일 이름을 제품명으로 사용한다. `제품명_260103_183000.txt`처럼 날짜를 넣을 수 있다. `notes.txt`는 첫 줄을 제품명으로 읽는다. UTF-8, UTF-16 BOM, CP949를 지원한다.
 - 견적은 [예제](examples/offers.json)와 같은 UTF-8 JSON 배열로 작성한다. `sample: true`인 가상 자료는 이력과 알림에서 제외한다. 예제는 고정 날짜를 사용하므로 유효기간 이후에는 참고용으로만 표시된다. 실제 견적은 날짜와 출처를 직접 확인한 후 `sample`을 뺀다.
-- `catalog_id`와 `edition`, `ml`, `abv_tenths`, `bottles`를 확인한다. 46%는 460이다. 해당 시 `vintage`, `batch`, `cask`를 추가한다. `confirmed`는 규격을 확인한 경우에만 true로 설정한다. 묶음이나 출시판 미상은 보류한다.
+- `catalog_id` 또는 `product_name`으로 제품을 지정한다. [한글·영문 상품명 예제](examples/matched-offers.json)를 가져오면 글렌피딕 12년 한 병에 세 가상 매장의 가격이 붙는다. 등록된 별칭만 인식하며 두 필드가 모두 있으면 같은 제품을 가리켜야 한다.
+- `edition`, `ml`, `abv_tenths`, `bottles`를 확인한다. 46%는 460이다. 해당 시 `vintage`, `batch`, `cask`를 추가한다. `confirmed`는 규격을 확인한 경우에만 true로 설정한다. 묶음이나 출시판 미상은 보류한다.
 - `price`와 `shipping`은 같은 통화, `extras_krw`는 원화 정수다. 부대비용이 이미 포함됐다면 `included`를 true로 설정한다. `available`과 `korea_delivery_or_pickup` 모두 true일 때만 금액을 비교한다. `observed`는 확인일, `checked_at`은 선택 사항인 시간대 포함 ISO 시각이다. `valid_days`는 0~30일이며 기본 7일이다.
 - 입력 오류가 있는 행은 번호와 필드명을 표시한다. 유효한 행은 계속 비교한다. 직접 입력한 지점별 견적은 저장하고, 파일 견적은 해당 세션에 반영한다. 유효한 실제 가격 관측 내역과 목표가 도달 기록은 로컬 DB에 남는다.
 

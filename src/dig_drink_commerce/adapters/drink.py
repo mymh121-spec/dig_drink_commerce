@@ -1,14 +1,19 @@
 """Convert selected local journal files to in-memory dig_drink records."""
 
 import re
+import unicodedata
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
+from ddc_drink_core import discovery as upstream
 from ddc_drink_core.catalog import Product, catalog_key, load_catalog
 from ddc_drink_core.discovery import Tasting, discover, read_journal
 from ddc_drink_core.notebook import Note, notes_from_markdown
+
+from .. import engine
 
 
 @lru_cache(maxsize=1)
@@ -32,12 +37,104 @@ def catalog():
     return {p.catalog_id: p for p in items}
 
 
-def match(name):
-    key = catalog_key(name)
-    found = [
-        p for p in catalog().values() if key in {catalog_key(n) for n in (p.name, p.korean_name, *p.aliases)}
+@lru_cache(maxsize=1)
+def aliases():
+    rows = [
+        (catalog_key(n), p.catalog_id)
+        for p in catalog().values()
+        for n in (p.name, p.korean_name, *p.aliases)
     ]
-    return found[0] if len(found) == 1 else None
+    variants = {
+        "glenfiddich-12": (
+            "글렌피딕 12Y",
+            "Glenfiddich 12Y",
+            "Glenfiddich 12 Years Old",
+            "Glenfiddich Our Original Twelve",
+            "Glenfiddich 12 Year Old Whisky",
+        ),
+        "redbreast-lustau": ("Redbreast Lustau", "레드 브레스트 루스타우"),
+        "tamnavulin-sherry-cask": ("Tamnavulin Sherry Cask", "탐나불린 셰리 캐스크 에디션"),
+    }
+    rows.extend((catalog_key(name), pid) for pid, names in variants.items() for name in names)
+    return rows
+
+
+def _simple(text):
+    return "".join(unicodedata.normalize("NFKC", text).lower().split())
+
+
+def match_names(names):
+    queries = [catalog_key(name) for name in names]
+    if engine.core is not None:
+        return engine.core.match_names(aliases(), queries)
+    lookup = defaultdict(set)
+    for alias, pid in aliases():
+        lookup[_simple(alias)].add(pid)
+    found = [lookup[_simple(q)] for q in queries]
+    return [next(iter(ids)) if len(ids) == 1 else None for ids in found]
+
+
+def match(name):
+    return catalog().get(match_names([name])[0])
+
+
+def _rank(products, records):
+    """Preserve upstream Korean evidence extraction. Pass only tags and vote ids to Rust."""
+    if engine.core is None:
+        return discover(products, records)
+    seen_keys = {r.key for r in records if r.key}
+    names = set()
+    for r in records:
+        if r.key:
+            continue
+        note = r.note
+        names.add(upstream.name_key(note.drink))
+        if note.edition:
+            names.add(upstream.name_key(note.drink + note.edition))
+        basic = re.sub(
+            r"\s*[(\[]?\s*(?:(?:빈티지\s*)?(?:19|20)\d{2}(?:년(?:판)?)?|(?:배치|batch|캐스크|cask)\s*#?\s*[\d/]+)\s*[)\]]?$",
+            "",
+            note.drink,
+            flags=re.IGNORECASE,
+        )
+        names.add(upstream.name_key(basic))
+    candidates = [
+        p
+        for p in products
+        if p.key not in seen_keys
+        and not any(upstream.name_key(n) in names for n in (p.name, p.korean_name, *p.aliases))
+    ]
+    pattern = upstream._flavor_pattern(candidates)
+    signals = []
+    reasons = []
+
+    def add(key, reason):
+        signals.append((key, id(reason.tasting), reason.positive))
+        reasons.append(reason)
+
+    for record in records:
+        explicit = defaultdict(list)
+        for feedback in record.feedback:
+            explicit[upstream.flavor_key(feedback[0])].append(feedback)
+        for key, entries in explicit.items():
+            perceived = upstream.tasting_response(x[1] for x in entries)
+            preference = upstream.tasting_response(x[2] for x in entries)
+            if perceived in ("느꼈음", "미평가") and preference in ("좋았음", "아쉬웠음"):
+                text = f"향미 피드백 · {perceived} · {preference}\n{record.note.body}"
+                add(key, upstream.Reason(record, entries[0][0], text, preference == "좋았음"))
+        if pattern:
+            for positive, passage, rated in upstream.signed_passages(record.note.body):
+                keys = dict.fromkeys(
+                    upstream.flavor_key(m[0]) for m in pattern.finditer(catalog_key(passage))
+                )
+                for key in keys:
+                    if key not in explicit:
+                        add(key, upstream.Reason(record, key, passage, positive, rated))
+    tags = [[upstream.flavor_key(t) for t in p.flavor_tags] for p in candidates]
+    return [
+        upstream.Suggestion(candidates[i], [reasons[j] for j in indexes])
+        for i, indexes in engine.core.rank(tags, signals)
+    ]
 
 
 def parse_uploaded(filename, raw):
@@ -114,7 +211,7 @@ class Journal:
         return f"시음 {len(self.records)}건 · 중복 {self.duplicates}건 · 제품 미연결 {self.unlinked}건"
 
     def suggestions(self, feedback=()):
-        return discover(list(catalog().values()), [*self.records, *feedback])
+        return _rank(list(catalog().values()), [*self.records, *feedback])
 
 
 def example():

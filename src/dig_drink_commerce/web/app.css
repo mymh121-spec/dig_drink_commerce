@@ -271,6 +271,34 @@ aside {
 .storeList a {
   margin: 0;
 }
+.channel,
+.trend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px;
+  margin: 10px 0;
+  border-radius: 10px;
+  background: #f2f1ea;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.channel {
+  background: #edf4ec;
+  overflow-wrap: anywhere;
+}
+.channel b,
+.trend b {
+  color: var(--green);
+}
+.channel small,
+.trend small {
+  flex-basis: 100%;
+}
+#engine {
+  letter-spacing: 0.03em;
+}
 #list {
   max-height: 73vh;
   overflow: auto;

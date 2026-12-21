@@ -115,6 +115,7 @@ function priceHint(p, shop) {
 function render() {
   const query = $("search").value.trim().toLowerCase();
   $("headline").textContent = names[tab];
+  $("engine").textContent = " · " + data.engine;
   $("summary").textContent =
     (data.sample ? "예시 메모 · " : "내 기록 · ") + data.summary + ` · 직접 기록 ${data.entries.length}건`;
   $("count").textContent = data.notices.length;
@@ -203,6 +204,44 @@ function storeLinks(b) {
   if (!links.length) return "";
   return `<div class="storeList"><small>자동 조회</small>${links.map(([shop, url]) => link(url, shop)).join("")}</div>`;
 }
+function channelSummary(rows) {
+  // Session.view sorts eligible totals first within one exact bottle specification.
+  const valid = rows.filter((r) => Number.isSafeInteger(r.total_krw));
+  const sample = valid.length > 0 && valid.every((r) => r.source === "가상");
+  const prices = valid.filter((r) => (r.source === "가상") === sample);
+  const local = prices.find((r) => r.currency === "KRW" && ["픽업", "국내 택배"].includes(r.method));
+  if (!local) return "";
+  const overseas = prices.find((r) => r.method === "직배송");
+  if (!overseas) {
+    const pending = rows.some(
+      (r) =>
+        r.method === "직배송" &&
+        (r.source === "가상") === sample &&
+        r.total_krw == null &&
+        r.available !== false &&
+        r.korea_delivery_or_pickup !== false,
+    );
+    if (!pending || sample) return "";
+    return `<div class="channel"><b>국내 최저 총액 ${won(local.total_krw)}</b>${badge("직구 총액 미확인", "dim")}
+    <small>직구는 배송비와 세금을 더한 총액이 이보다 낮아야 유리합니다.</small></div>`;
+  }
+  const gap = overseas.total_krw - local.total_krw;
+  const verdict = gap === 0 ? "국내와 직구 총액이 같아요" : `${gap > 0 ? "국내가" : "직구가"} ${won(Math.abs(gap))} 저렴`;
+  return `<div class="channel"><b>${verdict}</b>${badge(sample ? "가상 견적" : "한 병 예상 총액")}
+  <small>국내 · ${esc(local.seller)} ${won(local.total_krw)} &nbsp; / &nbsp; 직구 · ${esc(overseas.seller)} ${won(overseas.total_krw)}</small></div>`;
+}
+function historySummary(b) {
+  const t = b.trend;
+  if (!t) return "";
+  const delta =
+    t.change == null
+      ? "이전 관측일 없음"
+      : t.change === 0
+        ? "직전 관측일과 동일"
+        : `직전 관측일보다 ${won(Math.abs(t.change))} ${t.change < 0 ? "하락" : "상승"}`;
+  return `<div class="trend"><b>최근 관측일 최저가 ${won(t.latest)}</b>${badge(delta, t.change > 0 ? "warn" : "dim")}
+  <small>최근 ${b.history.length}건 · 관측일 ${t.days}개 · 일별 최저가 범위 ${won(t.low)} ~ ${won(t.high)}</small></div>`;
+}
 function detail() {
   const p = current;
   const choices = choicesFor(p);
@@ -219,10 +258,12 @@ function detail() {
    bottle
      ? `<select class="spec" aria-label="출시판" id="spec">${choices.map((b, i) => `<option value="${i}" ${b === bottle ? "selected" : ""}>${esc(label(b))}</option>`).join("")}</select>
  ${storeLinks(bottle)}
+ ${channelSummary(bottle.rows)}
  ${bottle.rows.map(priceRow).join("") || (Object.keys(bottle.stores).length ? "<p>가격·환율 갱신을 누르면 판매가와 재고를 조회합니다.</p>" : "<p>저장한 견적이 없습니다.</p>")}
  <p class="hint">${bottle.rows.some((r) => r.method === "국내 택배") ? "국내 택배는 일반 지역 한 병 기준입니다. 제주·도서산간 추가 요금은 별도로 확인하세요." : "가격을 눌러 세부 비용을 확인하세요. 매장 미선택 픽업과 배송 미확인 상품은 총액을 보류합니다."}</p>
  <section class="watch"><div class="subhead"><h3>${bottle.target ? `목표 ${won(bottle.target)} · ${bottle.triggered ? "알림 완료" : "대기 중"}` : "관심 제품으로 저장"}</h3>
  <button id="target">${bottle.target ? "목표가 변경" : "목표가 설정"}</button></div>
+ ${historySummary(bottle)}
  ${bottle.history.length ? `<details><summary>최근 가격 이력 ${bottle.history.length}건</summary>${bottle.history.map((r) => `<div class="history"><b>${won(r.total)}</b>${esc(r.day)} · ${link(r.source, r.seller)}</div>`).join("")}</details>` : ""}</section>`
      : "<p class='sub'>이 제품은 아직 가격 정보가 없습니다. 출시판과 가격을 입력해 주세요.</p>"
  }

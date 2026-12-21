@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
+from dig_drink_commerce import engine
 from dig_drink_commerce.adapters import customs, freellmapi
 from dig_drink_commerce.server import make_server
 from dig_drink_commerce.service import Session
@@ -20,6 +21,7 @@ def check(page, origin):
     page.set_default_timeout(5000)
     page.goto(origin)
     expect(page.locator(".item")).to_have_count(3)
+    expect(page.locator("#engine")).to_contain_text(engine.backend())
     Path(".build").mkdir(exist_ok=True)
     page.screenshot(path=".build/desktop.png", full_page=True)
     page.locator("#seller").select_option("키햐")
@@ -50,6 +52,8 @@ def check(page, origin):
     form.locator("[name=confirmed]").check()
     form.locator("[type=submit]").click()
     expect(page.locator("#detail")).to_contain_text("55,000원")
+    expect(page.locator(".trend")).to_contain_text("55,000원")
+    expect(page.locator(".channel")).to_contain_text("국내가 291,820원 저렴")
     page.locator("#budget").fill("54999")
     page.locator("#budget").press("Tab")
     expect(page.locator("#detail")).to_contain_text("예산 초과")
@@ -88,6 +92,8 @@ def check(page, origin):
         {"name": "offers.json", "mimeType": "application/json", "buffer": json.dumps(data).encode()}
     )
     expect(page.locator("#detail")).to_contain_text("46,800원")
+    expect(page.locator(".channel")).to_contain_text("직구가 8,200원 저렴")
+    check_channel_summary(page)
     page.locator("#taste").click()
     form.locator("[name=liked]").fill("무화과")
     form.locator("[name=disliked]").fill("무거운 질감")
@@ -106,7 +112,33 @@ def check(page, origin):
     page.set_viewport_size({"width": 390, "height": 850})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=".build/narrow.png", full_page=True)
+    page.locator('[data-id="glenfiddich-12"]').click()
+    demo = json.loads((Path(__file__).resolve().parents[1] / "examples/matched-offers.json").read_bytes())
+    for row in demo:
+        row["observed"] = date.today().isoformat()
+    page.locator("#json").set_input_files(
+        {"name": "matched.json", "mimeType": "application/json", "buffer": json.dumps(demo).encode()}
+    )
+    expect(page.locator(".channel")).to_contain_text("국내가 15,200원 저렴")
+    expect(page.locator(".channel")).to_contain_text("가상 견적")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.set_viewport_size({"width": 1366, "height": 960})
+    page.locator("#detail").screenshot(path=".build/channel.png")
     assert not errors, errors
+
+
+def check_channel_summary(page):
+    def summary(*quotes):
+        return page.evaluate("rows => channelSummary(rows)", list(quotes))
+
+    local = {"currency": "KRW", "method": "픽업", "total_krw": 55000}
+    overseas = {"currency": "USD", "method": "직배송", "total_krw": 55000}
+    assert "총액이 같아요" in summary(local, overseas)
+    assert "직구 총액 미확인" in summary(local, {**overseas, "total_krw": None})
+    assert not summary(local, {**overseas, "total_krw": None, "available": False})
+    assert not summary({**local, "total_krw": None}, overseas)
+    assert not summary(local, {**overseas, "source": "가상"})
+    assert "가상 견적" in summary({**local, "source": "가상"}, {**overseas, "source": "가상"})
 
 
 def check_extensions(page):

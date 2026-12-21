@@ -80,6 +80,9 @@ def materialize(package, spec, repo, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fetch", action="store_true", help="fetch absent commits into .sources/")
+    native = parser.add_mutually_exclusive_group()
+    native.add_argument("--rust", action="store_true", help="build and require the Rust engine")
+    native.add_argument("--try-rust", action="store_true", help="build Rust if the toolchain is installed")
     args = parser.parse_args()
     if not shutil.which("uv") or not shutil.which("git"):
         parser.error("Install Git and uv (0.12.x) first.")
@@ -109,6 +112,13 @@ def main():
             *UV, "pip", "install", "--no-index", "--reinstall", "--python", PYTHON, *sorted(out.glob("*.whl"))
         )
         run(*UV, "pip", "check", "--python", PYTHON)
+    if args.rust or (args.try_rust and shutil.which("cargo") and shutil.which("maturin")):
+        try:
+            run(sys.executable, "-X", "utf8", ROOT / "native" / "build.py")
+        except (OSError, subprocess.CalledProcessError):
+            if args.rust:
+                raise
+            print("Rust build unavailable. Starting with the available engine.", file=sys.stderr)
     print(f"Run: {PYTHON} -m dig_drink_commerce")
 
 

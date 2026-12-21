@@ -11,9 +11,10 @@ from pathlib import Path
 from ddc_drink_core.discovery import Tasting, flavor_key
 from ddc_drink_core.notebook import Note
 
+from . import engine
 from .adapters.drink import catalog
 from .adapters.rates import Rate
-from .comparison import Bottle, Offer, evaluate
+from .comparison import Bottle, Offer, batch
 
 
 def encode(data):
@@ -34,6 +35,23 @@ def unpack(raw):
         if data[name]:
             data[name] = date.fromisoformat(data[name])
     return Offer(**data)
+
+
+def history_trend(observations):
+    """Latest twelve observations for this spec, one minimum per observed day."""
+    rows = [(r["day"], r["total"]) for r in observations]
+    if not rows:
+        return None
+    if engine.core is not None:
+        days, low, high, last, delta = engine.core.history(rows)
+    else:
+        lows = {}
+        for day, total in rows:
+            lows[day] = min(lows.get(day, total), total)
+        values = [lows[d] for d in sorted(lows)]
+        days, low, high, last = len(values), min(values), max(values), values[-1]
+        delta = last - values[-2] if days > 1 else None
+    return {"days": days, "low": low, "high": high, "latest": last, "change": delta}
 
 
 def default_db():
@@ -101,17 +119,23 @@ class Store:
                     (spec, target),
                 )
 
-    def observe(self, offers, today=None):
+    def observe(self, offers, today=None, *, results=None):
         """Apply FCC's one-shot threshold rule to the cheapest eligible row per exact spec."""
         winners = {}
+        if results is None:
+            offers = list(offers)
+            results = batch(offers, 1, today)
+        keys = {}
         with self.db:
-            for row in offers:
+            for row, result in zip(offers, results, strict=True):
                 if row.source in ("가상", "참고 자료") or not row.observed:
                     continue
-                total = evaluate(row.bottle, row, 1, today).total_krw
+                total = result.total_krw
                 if total is None:
                     continue
-                spec = key(row.bottle)
+                if row.bottle not in keys:
+                    keys[row.bottle] = key(row.bottle)
+                spec = keys[row.bottle]
                 seller = f"{row.seller} · {row.region}"
                 self.db.execute(
                     "INSERT OR IGNORE INTO history(spec,seller,total,day,source) VALUES(?,?,?,?,?)",
@@ -136,10 +160,12 @@ class Store:
             "SELECT day,seller,total,source FROM history WHERE spec=? ORDER BY day DESC,id DESC LIMIT 12",
             (spec,),
         )
+        observations = [dict(r) for r in history]
         return {
+            "trend": history_trend(observations),
             "target": watch[0] if watch else None,
             "triggered": bool(watch and watch[1]),
-            "history": [dict(r) for r in history],
+            "history": observations,
         }
 
     def notices(self):

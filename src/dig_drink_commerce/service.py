@@ -6,10 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import date
 
+from . import engine
 from .adapters import market, rates
 from .adapters.drink import Journal, catalog, example
 from .adapters.offers import parse_offers, parse_row
-from .comparison import Bottle, evaluate
+from .comparison import Bottle, batch, group_quotes
 from .storage import key
 
 
@@ -142,7 +143,9 @@ class Session:
         if type(budget) is not int or not 1 <= budget <= 10**10:
             raise ValueError("예산은 원 단위 양의 정수로 입력하세요.")
         quotes = self.quotes()
-        self.store.observe(quotes)
+        results = batch(quotes, budget)
+        grouped = group_quotes(quotes)
+        self.store.observe(quotes, results=results)
         journal = example() if self.sample else self.journal
         feedback = self.store.feedback()
         picks = journal.suggestions(feedback)
@@ -169,19 +172,17 @@ class Session:
         ]
         links = market.storefronts()
         specs = list(dict.fromkeys([*links, *(q.bottle for q in quotes), *saved_specs]))
+        by_product = {}
+        for spec in specs:
+            by_product.setdefault(spec.catalog_id, []).append(spec)
         for pid, product in catalog().items():
             bottles = []
-            for b in specs:
-                if b.catalog_id != pid:
-                    continue
+            for b in by_product.get(pid, []):
                 rows = []
-                for offer in quotes:
-                    if b != offer.bottle:
-                        continue
-                    result = evaluate(b, offer, budget)
-                    data = asdict(offer)
+                for i in grouped.get(b, []):
+                    data = vars(quotes[i]).copy()
                     data.pop("bottle")
-                    rows.append({**data, **asdict(result)})
+                    rows.append({**data, **vars(results[i])})
                 rows.sort(key=lambda x: (x["total_krw"] is None, x["total_krw"] or 0))
                 bottles.append(
                     dict(
@@ -212,6 +213,7 @@ class Session:
             )
         fx, failed = self.store.rates()
         return {
+            "engine": engine.backend(),
             "budget": budget,
             "day": date.today().isoformat(),
             "items": items,

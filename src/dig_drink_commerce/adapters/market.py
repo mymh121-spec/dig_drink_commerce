@@ -1,5 +1,6 @@
 """Fetch only fixed listings. Neither imported quotes nor journal text enter a request."""
 
+import io
 import json
 import re
 import time
@@ -10,8 +11,10 @@ from decimal import Decimal
 from html.parser import HTMLParser
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import urlopen as python_open
+from urllib.response import addinfourl
 
+from .. import engine
 from ..comparison import Offer
 from . import korean
 from .offers import BOTTLES
@@ -87,6 +90,15 @@ def reference_pairs():
     return out
 
 
+def urlopen(url, *, timeout):
+    if engine.core is None:
+        return python_open(url, timeout=timeout)
+    status, raw = engine.core.fetch(url)
+    if status != 200:
+        raise HTTPError(url, status, "판매처 조회 실패", None, None)
+    return addinfourl(io.BytesIO(raw), {}, url, status)
+
+
 class Page(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -95,6 +107,15 @@ class Page(HTMLParser):
         self.heading = None
         self.ignore = False
         self.schema = False
+
+    def feed(self, data):
+        if engine.core is None:
+            return super().feed(data)
+        lines, products, heading = engine.core.parse_page(data)
+        if self.heading is None and heading is not None:
+            self.heading = len(self.lines) + heading
+        self.lines.extend(lines)
+        self.products.extend(json.loads(p) for p in products)
 
     def handle_starttag(self, tag, attrs):
         if tag == "h1" and self.heading is None:

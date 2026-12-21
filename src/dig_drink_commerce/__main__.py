@@ -49,6 +49,7 @@ def demo(budget: int):
 
 
 def report(state, price_order=False, seller=None):
+    print("처리 엔진 ·", state["engine"])
     print(("가상 시음 · " if state["sample"] else "") + state["summary"])
     for warning in state["errors"]:
         print(warning)
@@ -107,6 +108,8 @@ def report(state, price_order=False, seller=None):
             )
             if seller and not bottle["rows"]:
                 print("   조회 필요", bottle["stores"][seller])
+            if (trend := bottle["trend"]) and not seller:
+                print(f"    관측일 {trend['days']}개 · 일별 최저가 범위 {trend['low']:,}~{trend['high']:,}원")
             for row in bottle["rows"]:
                 total = row["total_krw"]
                 print(

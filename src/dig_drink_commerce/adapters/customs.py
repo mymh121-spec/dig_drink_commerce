@@ -6,6 +6,7 @@ from decimal import Decimal
 from http.client import HTTPException
 from urllib.request import urlopen
 
+from .. import engine
 from .drink import catalog
 
 KCS = "https://www.customs.go.kr/kcs/ad/tax/BuyTaxCalculation.do?mi=2853"
@@ -49,7 +50,7 @@ def _amount(value, label, zero=False):
     raise ValueError(f"{label}을 확인하세요.")
 
 
-def estimate(row):
+def prepare(row):
     """Recalculate from primary inputs, ignoring any client-provided tax result."""
     if row.get("method") != "직배송" or row.get("region") not in ("한국", "대한민국", "KR"):
         raise ValueError("국내로 직배송할 때만 계산합니다. 배송 국가에 대한민국을 입력하세요.")
@@ -71,15 +72,19 @@ def estimate(row):
     checked = date.fromisoformat(row["tax_day"])
     price = _amount(row.get("price"), "물품 가격")
     freight = _amount(row.get("shipping"), "구분된 국제운임과 보험료 합계", zero=True)
-    # Compare before truncation. Separated international freight only joins the customs base.
-    relief = row["tax_mode"] == "personal" and ml <= 1000 and price * fx <= 150 * usd
-    base = int((price + freight) * fx)
-    if not base or price + freight >= 10**9:
-        raise ValueError("과세가격 범위를 확인하세요.")
     entered = row.get("duty_pct")
     if entered in ("", None):
         entered = None
     rate = _amount(entered, "확인한 관세율", zero=True) if entered is not None else BASIC.get(category)
+    return (price, freight, fx, usd, rate, ml, category, row["tax_mode"], checked, entered)
+
+
+def _python(price, freight, fx, usd, rate, ml, category, mode):
+    # Compare before truncation. Separated international freight only joins the customs base.
+    relief = mode == "personal" and ml <= 1000 and price * fx <= 150 * usd
+    base = int((price + freight) * fx)
+    if not base or price + freight >= 10**9:
+        raise ValueError("과세가격 범위를 확인하세요.")
     if rate is None and not relief:
         raise ValueError("이 주종은 확인한 관세율을 입력하세요.")
     if rate is not None and rate > 100:
@@ -100,9 +105,44 @@ def estimate(row):
         raise ValueError("세금 자동 계산을 지원하지 않는 주종입니다.")
     education = liquor * education_pct // 100
     vat = 0 if relief else (base + duty + liquor + education) // 10
+    return relief, base, duty, liquor, education, vat, duty + liquor + education + vat
+
+
+def _native_args(job):
+    price, freight, fx, usd, rate, ml, category, mode, _, _ = job
+    return (
+        str(price),
+        str(freight),
+        str(fx),
+        str(usd),
+        None if rate is None else str(rate),
+        ml,
+        category,
+        mode == "personal",
+    )
+
+
+def calculate(jobs):
+    if engine.core is not None:
+        return engine.core.taxes([_native_args(job) for job in jobs])
+    results = []
+    for job in jobs:
+        try:
+            results.append((_python(*job[:8]), None))
+        except ValueError as exc:
+            results.append((None, str(exc)))
+    return results
+
+
+def breakdown(job, result):
+    _, _, fx, usd, rate, _, category, mode, checked, entered = job
+    values, error = result
+    if error:
+        raise ValueError(error)
+    relief, base, duty, liquor, education, vat, total = values
     return {
         "category": category,
-        "mode": row["tax_mode"],
+        "mode": mode,
         "day": checked.isoformat(),
         "fx": str(fx),
         "usd": str(usd),
@@ -114,5 +154,10 @@ def estimate(row):
         "liquor": liquor,
         "education": education,
         "vat": vat,
-        "total": duty + liquor + education + vat,
+        "total": total,
     }
+
+
+def estimate(row):
+    job = prepare(row)
+    return breakdown(job, calculate([job])[0])

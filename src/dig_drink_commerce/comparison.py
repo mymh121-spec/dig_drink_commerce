@@ -8,6 +8,8 @@ from fractions import Fraction
 from ddc_drink_core.catalog import rounded_won
 from ddc_fcc_pricing.offer_pricing import krw_from_amount
 
+from . import engine
+
 
 @dataclass(frozen=True)
 class Bottle:
@@ -66,8 +68,7 @@ class Result:
     per_100ml: int | None = None
 
 
-def evaluate(target: Bottle, offer: Offer, budget: int, today: date | None = None) -> Result:
-    """Submit only the foreign subtotal and conversion rate to FCC."""
+def _blocked(target: Bottle, offer: Offer, budget: int, today: date) -> Result | None:
     if type(budget) is not int or budget <= 0:
         raise ValueError("예산은 원 단위 양의 정수여야 합니다.")
     seller = offer.seller
@@ -123,15 +124,67 @@ def evaluate(target: Bottle, offer: Offer, budget: int, today: date | None = Non
             raise ValueError("금액과 환율은 9자리 이하, 소수점 6자리 이내의 음이 아닌 수여야 합니다.")
     if not offer.price or not offer.krw_per_unit or type(offer.extras_krw) is not int or offer.extras_krw < 0:
         raise ValueError("상품가와 환율은 양수, 부대비용은 0원 이상의 정수여야 합니다.")
+    return None
+
+
+def _fcc_price(offer):
     subtotal = offer.price + offer.shipping
     converted = krw_from_amount(format(subtotal, "f"), format(offer.krw_per_unit, "f"))
     if not converted or int(converted) <= 0:
         raise ValueError("원화 환산 범위를 확인하세요.")
     total = int(converted) + offer.extras_krw + (offer.tax["total"] if offer.tax else 0)
-    unit_price = rounded_won(Fraction(total * 100, target.ml))
-    return Result(seller, "예산 이내" if total <= budget else "예산 초과", total, unit_price)
+    return total, rounded_won(Fraction(total * 100, offer.bottle.ml))
+
+
+def _price_args(o):
+    return (
+        format(o.price, "f"),
+        format(o.shipping, "f") if o.shipping else "0",
+        format(o.krw_per_unit, "f"),
+        o.extras_krw,
+        o.tax["total"] if o.tax else 0,
+        o.bottle.ml,
+    )
+
+
+def batch(offers, budget, today=None, target=None):
+    if not isinstance(offers, (list, tuple)):
+        offers = list(offers)
+    today = today or date.today()
+    results = [_blocked(target or o.bottle, o, budget, today) for o in offers]
+    valid = [i for i, r in enumerate(results) if r is None]
+    if engine.core is not None and valid:
+        try:
+            amounts = engine.core.prices([_price_args(offers[i]) for i in valid])
+        except OverflowError:
+            # Direct Python callers can supply integers outside the native input range.
+            amounts = [_fcc_price(offers[i]) for i in valid]
+    else:
+        amounts = [_fcc_price(offers[i]) for i in valid]
+    for i, (total, unit) in zip(valid, amounts, strict=True):
+        results[i] = Result(offers[i].seller, "예산 이내" if total <= budget else "예산 초과", total, unit)
+    return results
+
+
+def evaluate(target: Bottle, offer: Offer, budget: int, today: date | None = None) -> Result:
+    return batch([offer], budget, today, target)[0]
+
+
+def group_quotes(offers):
+    if engine.core is not None:
+        ids = engine.core.groups(
+            [
+                (b.catalog_id, b.edition, b.ml, b.abv_tenths, b.vintage, b.batch, b.cask, b.bottles)
+                for b in (o.bottle for o in offers)
+            ]
+        )
+        return {offers[group[0]].bottle: group for group in ids}
+    groups = {}
+    for i, o in enumerate(offers):
+        groups.setdefault(o.bottle, []).append(i)
+    return groups
 
 
 def compare(target: Bottle, offers: list[Offer], budget: int) -> list[Result]:
-    results = [evaluate(target, offer, budget) for offer in offers]
+    results = batch(offers, budget, target=target)
     return sorted(results, key=lambda row: (row.total_krw is None, row.total_krw or 0, row.seller))

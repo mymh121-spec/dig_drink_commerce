@@ -2,13 +2,14 @@
 
 import json
 import re
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from ..comparison import Bottle, Offer
-from .customs import estimate
-from .drink import catalog
+from . import customs
+from .drink import catalog, match_names
 
 CURRENCIES = ("KRW", "USD", "EUR", "GBP", "JPY")
 BOTTLES = [
@@ -18,7 +19,23 @@ BOTTLES = [
 ]
 
 
-def parse_row(row):
+def _resolve(rows):
+    # Only a trailing, explicitly labelled volume can be omitted from a product alias.
+    inputs = {}
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or "product_name" not in row:
+            continue
+        raw = row["product_name"]
+        name = raw.strip() if isinstance(raw, str) and len(raw) <= 300 else ""
+        volume = re.search(r"\s*(\d+)\s*(ml|cl)\s*$", name, re.IGNORECASE | re.ASCII)
+        if volume:
+            amount = int(volume[1]) * (10 if volume[2].lower() == "cl" else 1)
+            name = name[: volume.start()] if amount == row.get("ml") else ""
+        inputs[i] = name
+    return dict(zip(inputs, match_names(inputs.values()), strict=True)) if inputs else {}
+
+
+def _parse(row, resolved):
     if not isinstance(row, dict):
         raise TypeError("객체")
 
@@ -56,7 +73,12 @@ def parse_row(row):
         except ValueError:
             raise ValueError(name) from None
 
-    pid = string("catalog_id")
+    if "product_name" in row:
+        if not resolved or row.get("catalog_id", resolved) != resolved:
+            raise ValueError("product_name")
+        pid = resolved
+    else:
+        pid = string("catalog_id")
     if pid not in catalog():
         raise ValueError("catalog_id")
     bottle = Bottle(
@@ -90,12 +112,12 @@ def parse_row(row):
     fees = integer("extras_krw", 10**10, low=0) if row.get("extras_krw") is not None else None
     if included and fees not in (0, None):
         raise ValueError("included")
-    tax = None
+    job = None
     if row.get("tax_mode", "manual") != "manual":
         if not flag("tax_confirmed", False):
             raise ValueError("세액과 과세환율 확인이 필요합니다.")
         day("tax_day")
-        tax = estimate(row)
+        job = customs.prepare(row)
     elif row.get("tax") or any(
         row.get(k) not in ("", None) for k in ("customs_rate", "customs_usd", "duty_pct", "tax_day")
     ):
@@ -144,8 +166,15 @@ def parse_row(row):
         bool(included),
         flag("confirmed", False) is True,
         checked_at=timestamp,
-        tax=tax,
-    )
+    ), job
+
+
+def parse_row(row):
+    offer, job = _parse(row, _resolve([row]).get(0))
+    if job is not None:
+        result = customs.calculate([job])[0]
+        return replace(offer, tax=customs.breakdown(job, result))
+    return offer
 
 
 def parse_offers(raw):
@@ -155,10 +184,21 @@ def parse_offers(raw):
         return [], ["견적 JSON을 읽을 수 없습니다."]
     if not isinstance(data, list) or len(data) > 2000:
         return [], ["견적은 2,000행 이내의 JSON 배열로 입력하세요."]
-    offers, errors = [], []
-    for i, row in enumerate(data, 1):
+    resolved = _resolve(data)
+    offers, errors, jobs = {}, {}, {}
+    for i, row in enumerate(data):
         try:
-            offers.append(parse_row(row))
+            offer, job = _parse(row, resolved.get(i))
+            offers[i] = offer
+            if job is not None:
+                jobs[i] = job
         except (TypeError, ValueError, InvalidOperation) as exc:
-            errors.append(f"견적 {i}행 · {exc} 확인 필요")
-    return offers, errors
+            errors[i] = str(exc)
+    if jobs:
+        for i, result in zip(jobs, customs.calculate(jobs.values()), strict=True):
+            try:
+                offers[i] = replace(offers[i], tax=customs.breakdown(jobs[i], result))
+            except ValueError as exc:
+                errors[i] = str(exc)
+                del offers[i]
+    return list(offers.values()), [f"견적 {i + 1}행 · {errors[i]} 확인 필요" for i in sorted(errors)]
