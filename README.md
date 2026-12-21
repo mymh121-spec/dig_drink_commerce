@@ -1,6 +1,6 @@
 # 한 병 · dig_drink_commerce
 
-**v0.5.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업가와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
+**v0.6.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업가와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
 
 [개발 내역과 검증 기준](docs/DEVELOPMENT_PLAN.md) · [시음 메모 예제](examples/tasting.md) · [견적 예제](examples/offers.json) · [연결한 원본 커밋](sources.lock.json)
 
@@ -23,23 +23,52 @@ python.exe -X utf8 tools/bootstrap.py --fetch
 
 1. **시음 메모 열기**에서 [가상 기록](examples/tasting.md)이나 직접 적은 TXT·Markdown을 선택한다. 미리 보기에서 중복 수와 제품 연결을 확인하고 잘못 연결된 제품을 변경한다. 적용 전까지 기존 추천을 유지한다.
 2. **오늘의 추천**에서 추천 이유로 쓰인 문장과 제품 설명을 대조한다. 긍정적인 기록이 없으면 전체 제품에서 직접 선택한다. 카탈로그는 원본 16종과 [글렌피딕 12년](https://shop.us.glenfiddich.com/products/glenfiddich-12-year-old) 1종으로 시작한다.
-3. **가격·환율 갱신**을 누르거나 **견적 가져오기**에서 JSON 파일을 선택한다. 금액을 펼쳐 비용과 출처를 본다. 해외 상품은 판매처 링크에서 한국 배송 조건을 확인한 다음 **확인한 가격 입력**으로 저장한다. 현재 자동 주문·결제는 지원하지 않는다.
+3. **가격·환율 갱신**을 누르거나 **견적 가져오기**에서 JSON 파일을 선택한다. 금액을 펼쳐 비용과 출처를 본다. 해외 상품은 판매처 링크에서 한국 배송 조건을 확인한 다음 **세금 계산 · 견적 입력**에서 비용을 확인하고 저장한다. 현재 자동 주문·결제는 지원하지 않는다.
 4. **목표가 설정**에서 한 병 예산과 별개로 알림 금액을 정한다. 확인된 총액이 기준 이하면 앱 안에 한 번 표시한다. 관심 해제는 0원을 입력한다. 재등록하거나 목표 금액을 바꾸면 다시 확인한다. 갱신은 앱을 사용하면서 직접 실행한다. 앱이 꺼져 있는 동안에는 조회하지 않는다.
 5. 마신 뒤 **시음 추가**에서 좋았던 향과 아쉬운 점을 따로 기록한다. 시음 기록 탭에서 정정하거나 재시음을 추가할 수 있다. 구매처 방문만으로 시음한 제품으로 분류하지 않는다.
 
 ## 판매처와 환율 범위
 
-**2026-12-21 검증** · 국내 공개 상품 페이지 3건, 해외 수동 확인 3건. 링크에 표시되는 매장과 가격은 달라질 수 있다. 처음 표시되는 참고 자료에는 예산 판정이나 알림을 적용하지 않는다.
+**2026-12-21 조회 확인** · 국내 3건, 해외 2개 판매처 4건을 자동 조회한다. 기존 해외 참고 자료 3건은 별도로 유지한다. 링크에 표시되는 매장과 가격은 달라질 수 있다. 처음 표시되는 참고 자료에는 예산 판정이나 알림을 적용하지 않는다.
 
-| 고정 규격 | 국내 지점 표시가 갱신 | 해외 상품가 확인 및 수동 입력 |
-|---|---|---|
-| 탐나불린 셰리 캐스크 700mL 40% | [데일리샷](https://dailyshot.co/m/item/4330) | [Passion for Whisky](https://www.passionforwhisky.com/en/whisky/scotch-whisky/single-malt-whisky/speyside/tamnavulin-whisky-distillery/41262-tamnavulin-sherry-cask-edition.html) |
-| 레드브레스트 루스타우 700mL 46% | [데일리샷](https://dailyshot.co/m/item/28963) | [The Whisky Shop](https://www.whiskyshop.com/redbreast-lustau) |
-| 글렌피딕 12년 700mL 40% | [데일리샷](https://dailyshot.co/m/item/2329?item=303432) | [Passion for Whisky](https://www.passionforwhisky.com/en/whisky/scotch-whisky/single-malt-whisky/speyside/glenfiddich-whisky-distillery/40543-glenfiddich-12-years-our-original-twelve.html) |
+| 고정 규격 | 국내 지점 표시가 갱신 | 해외 표시가·재고 갱신 | 해외 수동 확인 |
+|---|---|---|---|
+| 탐나불린 셰리 캐스크 700mL 40% | [데일리샷](https://dailyshot.co/m/item/4330) | [Whiskysite.nl](https://www.whiskysite.nl/en/tamnavulin-sherry-cask.html) | [Passion for Whisky](https://www.passionforwhisky.com/en/whisky/scotch-whisky/single-malt-whisky/speyside/tamnavulin-whisky-distillery/41262-tamnavulin-sherry-cask-edition.html) |
+| 레드브레스트 루스타우 700mL 46% | [데일리샷](https://dailyshot.co/m/item/28963) | [Whiskysite.nl](https://www.whiskysite.nl/en/redbreast-lustau-070-ltr-46.html) | [The Whisky Shop](https://www.whiskyshop.com/redbreast-lustau) |
+| 글렌피딕 12년 700mL 40% | [데일리샷](https://dailyshot.co/m/item/2329?item=303432) | [Whiskysite.nl](https://www.whiskysite.nl/en/glenfiddich-12-years-old.html) · [Whisky International Online](https://whiskyinternationalonline.com/products/glenfiddich-12-year-old-whisky-40) | [Passion for Whisky](https://www.passionforwhisky.com/en/whisky/scotch-whisky/single-malt-whisky/speyside/glenfiddich-whisky-distillery/40543-glenfiddich-12-years-our-original-twelve.html) |
 
 - 데일리샷 상세 페이지에서 제품명·용량·도수·지점 표시가를 대조한다. 전국 최저가와 카드 혜택가는 제외한다. 화면 구조가 바뀌거나 조회에 실패하면 해당 지점의 이전 값은 참고용으로만 남긴다.
-- 해외 두 판매처는 자동 조회 시 HTTP 403을 반환했다. 공개 페이지의 표시 가격은 참고용이다. 제품별 한국 직배송 여부, 배송비, 세금과 수수료는 사용자가 확인해 입력한다. 미확인 항목에 0원을 자동으로 넣지 않는다.
+- 해외 상품 페이지의 JSON-LD와 본문에서 제품명, 규격, 통화와 금액을 대조하고 재고 상태를 읽는다. 고정한 상품만 조회하며, 접근 제한이나 구조 변경이 있으면 자동 가격을 보류한다. 과거에 직접 확인한 견적은 별도 행으로 유지한다. Passion for Whisky와 The Whisky Shop은 자동 조회 시 HTTP 403을 반환해 수동으로 확인한다.
+- [Whiskysite의 EU 외 배송 안내](https://www.whiskysite.nl/en/service/shippinginformation-outside-eu/)에 따르면 한국행 주문에는 네덜란드 VAT가 빠질 수 있다. [Whisky International Online의 한국 배송 안내](https://whiskyinternationalonline.com/pages/korean-customer-support)도 참고한다. 표시가와 실제 청구액이 다를 수 있으므로 원산지 증빙, 배송 가능 여부, 보험료, 최종 결제가는 직접 확인한다. 확인 전의 해외 표시가는 목표가 알림이나 예산 판단에 쓰지 않는다.
 - FCC에서 [Frankfurter](https://api.frankfurter.dev/v1/latest?base=KRW&symbols=EUR,GBP,USD,JPY)와 [한국은행 ECOS](https://ecos.bok.or.kr/)를 차례로 사용한다. USD·EUR·GBP·JPY 각각 **1단위당 원화**를 기준일과 함께 표시한다. 갱신 실패나 7일이 지난 환율은 비교에서 제외한다. 직접 입력한 환율을 우선한다.
+
+## 한국 직배송 한 병의 예상 세금
+
+1. 해외 판매처 금액을 펼쳐 **세금 계산 · 견적 입력**을 누른다. 발송국의 세금과 내륙 운임은 상품가에, 명확히 구분되는 국제 운임과 보험료는 배송비에 넣는다. 두 금액은 같은 통화로 적고 확인된 무료 배송만 0을 쓴다.
+2. **한국 직배송 · 자가사용 한 병** 또는 **소액 면제 미적용**을 선택한다. 여행자 휴대품, 합산과세, 묶음, 특례 주류는 자동 견적 범위에서 제외한다. 이미 수입 세금이 포함된 견적은 직접 입력을 사용한다.
+3. **관세청 환율 불러오기**로 [관세청 해외직구 계산기](https://www.customs.go.kr/kcs/ad/tax/BuyTaxCalculation.do?mi=2853)의 통화별 과세환율을 읽는다. 화면의 날짜는 앱이 값을 조회한 날이다. 실제 수입신고일에 적용되는 값은 [관세청 국가별 환율](https://unipass.customs.go.kr/csp/index.do?tgMenuId=MYC_MNU_00000339)에서 확인해 수정할 수 있다. 다음 날부터는 세액을 다시 확인해야 총액에 반영된다.
+4. **예상 세금 계산**을 누르고 내역을 확인한다. 세금 외 수수료와 재고, 수령 가능 여부, 출시판을 확인하고 저장한다. 총액은 FCC의 결제 환율로 환산한 상품가와 배송비에 예상 세금과 수수료를 한 번씩 더한 금액이다.
+
+[자가사용 인정기준 별표 11](https://www.law.go.kr/LSW/flDownload.do?flSeq=159235009#page=1)과 [관세청의 산식](https://www.customs.go.kr/kcs/ad/tax/BuyTaxCalculation.do?mi=2853)에 따라 한 병 1L 이하, 물품가격 미화 150달러 이하의 자가사용 소액 요건을 충족한다고 선택하면 관세와 부가세를 0으로 추정한다. 과세가격에는 구분된 국제 운임과 보험료까지 포함한다. 소액 요건을 벗어나면 과세가격 전체에 관세를 적용한다. 위스키와 와인의 관세율을 비우면 [공식 계산기의 기본관세 선택값](https://www.customs.go.kr/js/common/buyTax.js) 30%를 가정한다. 다른 주종의 과세 견적은 관세율 입력이 필요하다. 협정·양허세율은 증빙과 적용 조건을 확인한 뒤 직접 입력한다.
+
+| 카탈로그 분류 | 주세 | 교육세 |
+|---|---|---|
+| 위스키·진·럼·리큐르·일반 증류주 | 과세가격과 관세 합계의 72% | 주세의 30% |
+| 와인 | 같은 합계의 30% | 주세의 10% |
+| 약주 | 같은 합계의 30% | 제외 |
+| 맥주 8L 미만 | 1L당 885.7원 | 주세의 30% |
+
+[주세법 제8조](https://www.law.go.kr/LSW/lsInfoP.do?lsId=001566)와 [교육세법 제3조·제5조](https://www.law.go.kr/LSW/lsInfoP.do?lsId=001729)를 기준으로 했다. 부가세가 적용되면 과세가격·관세·주세·교육세 합계의 10%를 더한다. 계산 단계마다 원 미만을 버리며 실제 통관 시점의 품목 분류, 세율, 환율과 징수 단위에 따라 고지액이 달라질 수 있다.
+
+[가상 세액 예제](examples/tax-offer.json)는 상품 150달러와 별도 국제 운임 20달러에 과세환율 1,000원을 적용한다. 주세 122,400원과 교육세 36,720원이 나온다. 결제 환율 1,100원과 수수료 700원을 적용한 총액은 346,820원이다. `tax_mode`는 `personal` 또는 `full`, `customs_rate`와 `customs_usd`는 과세환율, `tax_day`는 확인일, `tax_confirmed`는 확인 여부, `duty_pct`는 선택 관세율이다. 세액은 입력값으로 다시 계산한다. 기존 수동 견적은 `tax_mode`를 생략한다.
+
+## 조건 검색과 FreeLLMAPI
+
+**조건 검색 · FreeLLMAPI**에서 주종, 선호·제외 향미, 예산을 직접 고르면 키 없이 검색된다. 선호 향미 중 하나가 일치하면 포함하고, 제외 향미가 하나라도 있으면 제외한다. 한도를 입력하면 선택한 규격의 확인된 최저 총액이 한도를 넘는 제품이 숨겨지고 가격 미확인 제품은 남는다.
+
+자연어 분석을 쓰려면 [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)에서 본인 공급자와 통합 키를 설정한다. 앱의 **FreeLLMAPI로 조건 읽기**를 펼쳐 데스크톱 31415 또는 로컬 서버 3001을 선택하고 통합 키를 입력한다. **연결 확인**은 모델 목록만 요청한다. 모델은 기본 `auto` 또는 본인의 모델 ID를 사용한다. [API 문서](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/api/OVERVIEW.md)
+
+“15만원 이하 바닐라 위스키, 피트 제외”처럼 입력하고 **문장 분석**을 누른다. 직접 입력한 문장과 공개 분류·향미 목록이 로컬 게이트웨이를 통해 외부 공급자에 전달될 수 있다. 시음 파일과 DB는 보내지 않는다. 앱은 통합 키를 로컬 게이트웨이 인증에만 사용하고 입력 창을 닫으면 키 입력란을 제거한다. 게이트웨이와 공급자의 기록 설정은 별도다. 검토한 뒤 **전체 제품에 적용**을 눌러야 후보와 예산이 바뀐다. 모델은 가격, 재고, 세금과 알림을 정할 수 없다.
 
 ## 내 기록과 견적 작성
 
@@ -51,7 +80,7 @@ python.exe -X utf8 tools/bootstrap.py --fetch
 
 ## 데이터 보관
 
-선택한 메모는 현재 서버 프로세스의 메모리에서만 읽는다. 같은 주소를 연 로컬 탭들은 세션을 공유한다. 갱신 요청은 고정한 상품 주소 3개와 환율에만 사용한다. 입력한 판매처 주소는 사용자가 링크를 열 때만 브라우저에서 방문한다.
+선택한 메모는 현재 서버 프로세스의 메모리에서만 읽는다. 같은 주소를 연 로컬 탭들은 세션을 공유한다. 갱신 요청은 고정한 상품 주소 7개와 시세 환율에 사용한다. 관세청 환율 조회와 선택형 FreeLLMAPI 요청은 각각의 버튼으로 실행한다. 입력한 판매처 주소는 사용자가 링크를 열 때만 브라우저에서 방문한다.
 
 Windows 저장 위치는 `%LOCALAPPDATA%\dig_drink_commerce\private.sqlite3`다. 직접 입력한 시음 평가와 정정 이력, 견적·가격 이력, 관심 목록과 알림, 마지막 환율을 평문 SQLite에 저장한다. 기존 dig_drink DB는 수정하지 않는다. 테스트할 때는 `--db`로 별도 파일을 지정한다. 개인 메모와 DB를 공개 저장소 밖에 둔다.
 

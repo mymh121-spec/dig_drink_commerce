@@ -4,9 +4,11 @@ import json
 import threading
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
+from dig_drink_commerce.adapters import customs, freellmapi
 from dig_drink_commerce.server import make_server
 from dig_drink_commerce.service import Session
 from dig_drink_commerce.storage import Store
@@ -20,27 +22,29 @@ def check(page, origin):
     expect(page.locator(".item")).to_have_count(3)
     Path(".build").mkdir(exist_ok=True)
     page.screenshot(path=".build/desktop.png", full_page=True)
+    check_extensions(page)
     page.locator("#journals").set_input_files(
         [{"name": "notes.txt", "mimeType": "text/plain", "buffer": "가상 기록\n바닐라 향이 좋았다.".encode()}]
     )
     expect(page.locator("[data-link]")).to_have_count(1)
     page.locator("#apply").click()
     expect(page.locator(".item")).to_have_count(1)
-    page.locator(".prices summary").first.click()
-    page.locator("[data-quote='0']").click()
+    local = page.locator(".prices").filter(has_text="데일리샷").first
+    local.locator("summary").click()
+    local.locator("[data-quote]").click()
     form = page.locator("#form")
     form.locator("[name=price]").fill("55000")
     for name in ["available", "korea_delivery_or_pickup"]:
         form.locator("[name=" + name + "]").select_option(label="예")
     form.locator("[name=confirmed]").check()
-    form.locator("button").click()
+    form.locator("[type=submit]").click()
     expect(page.locator("#detail")).to_contain_text("55,000원")
     page.locator("#budget").fill("54999")
     page.locator("#budget").press("Tab")
     expect(page.locator("#detail")).to_contain_text("예산 초과")
     page.locator("#target").click()
     form.locator("[name=target]").fill("55000")
-    form.locator("button").click()
+    form.locator("[type=submit]").click()
     expect(page.locator("#count")).to_have_text("1")
     page.locator("#bell").click()
     page.locator("[data-read]").click()
@@ -76,14 +80,14 @@ def check(page, origin):
     page.locator("#taste").click()
     form.locator("[name=liked]").fill("무화과")
     form.locator("[name=disliked]").fill("무거운 질감")
-    form.locator("button").click()
+    form.locator("[type=submit]").click()
     expect(page.locator("[data-edit]")).to_have_count(1)
     page.locator('[data-tab="pick"]').click()
     expect(page.locator("#list")).to_contain_text("레드브레스트")
     page.locator('[data-tab="log"]').click()
     page.locator("[data-edit]").click()
     form.locator("[name=liked]").fill("서양배")
-    form.locator("button").click()
+    form.locator("[type=submit]").click()
     expect(page.locator("#detail")).to_contain_text("정정 전")
     page.locator('[data-tab="pick"]').click()
     expect(page.locator("#list")).to_contain_text("글렌피딕")
@@ -92,6 +96,64 @@ def check(page, origin):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=".build/narrow.png", full_page=True)
     assert not errors, errors
+
+
+def check_extensions(page):
+    page.locator("#filters").click()
+    page.locator("#ai summary").click()
+    page.locator("#apiKey").fill("qa-placeholder")
+    with patch.object(freellmapi, "_request", return_value={"data": [{"id": "auto"}]}):
+        page.locator("#checkAI").click()
+        expect(page.locator("#aiStatus")).to_contain_text("모델 1개")
+    page.locator("#query").fill("14만원 위스키 중 바닐라")
+    proposal = {"category": "위스키", "budget_krw": 140000, "include": ["바닐라"], "exclude": []}
+    reply = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(proposal)}}]}
+    with patch.object(freellmapi, "_request", return_value=reply):
+        page.locator("#analyze").click()
+        expect(page.locator("#limit")).to_have_value("140000")
+    with patch.object(freellmapi, "_request", return_value={}):
+        page.locator("#analyze").click()
+        expect(page.locator("#aiStatus")).to_contain_text("형식")
+    expect(page.locator("#limit")).to_have_value("140000")
+    expect(page.locator("#budget")).to_have_value("150000")
+    page.locator("#applyFilter").click()
+    expect(page.locator("#apiKey")).to_have_count(0)
+    expect(page.locator("#budget")).to_have_value("140000")
+    expect(page.locator("#list")).to_contain_text("탐나불린")
+    page.locator("#clearFilter").click()
+    page.locator('[data-tab="pick"]').click()
+    page.locator('[data-id="tamnavulin-sherry-cask"]').click()
+    page.locator(".prices summary").nth(1).click()
+    page.locator('[data-quote="1"]').click()
+    form = page.locator("#form")
+    form.locator("[name=tax_mode]").select_option("personal")
+    form.locator("[name=currency]").select_option("USD")
+    for name, value in {
+        "shipping": "20",
+        "price": "150",
+        "krw_per_unit": "1100",
+        "extras_krw": "700",
+    }.items():
+        form.locator(f"[name={name}]").fill(value)
+    with patch.object(
+        customs, "fetch_rates", return_value={"rates": {"USD": "1000"}, "day": date.today().isoformat()}
+    ):
+        page.locator("#fetchCustoms").click()
+        expect(form.locator("[name=customs_rate]")).to_have_value("1000")
+    page.locator("#previewTax").click()
+    expect(page.locator("#taxResult")).to_contain_text("159,120원")
+    form.locator("[name=tax_confirmed]").check()
+    form.locator("[name=shipping]").fill("21")
+    expect(form.locator("[type=submit]")).to_be_disabled()
+    form.locator("[name=shipping]").fill("20")
+    page.locator("#previewTax").click()
+    form.locator("[name=tax_confirmed]").check()
+    for name in ["available", "korea_delivery_or_pickup"]:
+        form.locator(f"[name={name}]").select_option(label="예")
+    form.locator("[name=confirmed]").check()
+    form.locator("[type=submit]").click()
+    expect(page.locator("#detail")).to_contain_text("346,820원")
+    expect(page.locator("#detail")).to_contain_text("159,120원")
 
 
 if __name__ == "__main__":
@@ -103,6 +165,7 @@ if __name__ == "__main__":
             browser = playwright.chromium.launch(channel="chrome", headless=True)
             page = browser.new_page(viewport={"width": 1366, "height": 960})
             check(page, f"http://127.0.0.1:{server.server_port}")
+            assert "qa-placeholder" not in "\n".join(store.db.iterdump())
             browser.close()
             print("Chrome smoke test passed")
         finally:

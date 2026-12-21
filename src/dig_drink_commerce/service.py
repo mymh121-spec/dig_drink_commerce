@@ -1,7 +1,8 @@
-"""Shared CLI and desktop operations. Network actions receive no user data."""
+"""Shared CLI and desktop operations. Refresh only sends fixed product and FX queries."""
 
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import date
 
@@ -32,7 +33,14 @@ class Session:
         prices, failed = self.store.rates()
         current = {}
         for row in [*saved, *self.imported]:
-            ident = (row.bottle, row.seller, row.region, row.method, row.url)
+            ident = (
+                row.bottle,
+                row.seller,
+                row.region,
+                row.method,
+                row.url,
+                row.source == "해외 공개 페이지",
+            )
             if ident not in current or row.observed >= current[ident].observed:
                 current[ident] = row
         urls = {(row.bottle, row.url) for row in current.values()}
@@ -40,20 +48,26 @@ class Session:
         return [rates.apply_rate(row, prices, failed) for row in [*current.values(), *refs]]
 
     def update(self):
-        refreshed = rates.refresh()
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            overseas = pool.submit(market.refresh_overseas)
+            domestic = pool.submit(market.refresh_domestic)
+            refreshed = rates.refresh()
+            local, errors = domestic.result()
+            foreign, warnings = overseas.result()
+        live = local + foreign
         self.store.set_rates(refreshed)
-        live, errors = market.refresh_domestic()
-        self.errors = errors
+        self.errors = errors + warnings
         missing = set(rates.CODES) - set(refreshed)
         if missing:
             self.errors.append("환율 갱신 실패 · " + ", ".join(sorted(missing)))
         stale = [
             replace(r, blocked="조회 실패 · 이전 참고가")
             for r in self.store.offers()
-            if r.source == "공개 페이지" and (r.url, r.region) not in {(l.url, l.region) for l in live}
+            if r.source in ("공개 페이지", "해외 공개 페이지")
+            and (r.url, r.region) not in {(l.url, l.region) for l in live}
         ]
         self.store.save([*stale, *live])
-        self.message = f"국내 {len(live)}건 · 환율 {len(refreshed)}종 갱신 · 해외 3건은 수동 확인"
+        self.message = f"국내 {len(local)}건 · 해외 {len(foreign)}건 · 환율 {len(refreshed)}종 갱신"
 
     def action(self, request):
         op = request["op"]

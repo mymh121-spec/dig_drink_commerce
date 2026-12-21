@@ -1,0 +1,29 @@
+[
+  {
+    "catalog_id": "tamnavulin-sherry-cask",
+    "edition": "Sherry Cask Edition",
+    "ml": 700,
+    "abv_tenths": 400,
+    "bottles": 1,
+    "confirmed": true,
+    "method": "직배송",
+    "region": "대한민국",
+    "seller": "가상 해외 매장",
+    "currency": "USD",
+    "price": "150",
+    "shipping": "20",
+    "krw_per_unit": "1100",
+    "extras_krw": 700,
+    "included": false,
+    "tax_mode": "personal",
+    "tax_day": "2026-12-21",
+    "customs_rate": "1000",
+    "customs_usd": "1000",
+    "tax_confirmed": true,
+    "available": true,
+    "korea_delivery_or_pickup": true,
+    "url": "https://example.org/bottle",
+    "observed": "2026-12-21",
+    "sample": true
+  }
+]

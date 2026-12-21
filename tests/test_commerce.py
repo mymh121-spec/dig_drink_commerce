@@ -197,10 +197,11 @@ class MarketTests(unittest.TestCase):
         with (
             patch.object(rates, "refresh", return_value={}),
             patch.object(market, "urlopen", side_effect=OSError),
+            patch.object(market.time, "sleep"),
         ):
             view = session.action({"op": "refresh"})
         self.assertEqual(len(view["picks"]), 3)
-        self.assertEqual(len(view["errors"]), 4)
+        self.assertEqual(len(view["errors"]), 8)
 
 
 class HistoryTests(unittest.TestCase):
@@ -215,6 +216,7 @@ class HistoryTests(unittest.TestCase):
         self.store.save([row])
         with (
             patch.object(rates, "refresh", return_value={}),
+            patch.object(market, "refresh_overseas", return_value=([], [])),
             patch.object(
                 market,
                 "refresh_domestic",

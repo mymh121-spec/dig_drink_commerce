@@ -2,6 +2,8 @@
 
 import json
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -89,10 +91,13 @@ class Page(HTMLParser):
         super().__init__()
         self.lines = []
         self.products = []
+        self.heading = None
         self.ignore = False
         self.schema = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "h1" and self.heading is None:
+            self.heading = len(self.lines)
         if tag in ("script", "style", "noscript", "svg"):
             self.ignore = True
             self.schema = tag == "script" and dict(attrs).get("type") == "application/ld+json"
@@ -107,8 +112,9 @@ class Page(HTMLParser):
                 obj = json.loads(data)
             except ValueError:
                 return
-            if isinstance(obj, dict) and obj.get("@type") == "Product":
-                self.products.append(obj)
+            for item in obj if isinstance(obj, list) else [obj]:
+                if isinstance(item, dict) and item.get("@type") == "Product":
+                    self.products.append(item)
         if not self.ignore and data.strip():
             self.lines.append(" ".join(data.split()))
 
@@ -190,4 +196,126 @@ def refresh_domestic():
                     else "상품 정보 확인 필요"
                 )
             )
+    return offers, errors
+
+
+WHISKYSITE = "Whiskysite.nl"
+WIO = "Whisky International Online"
+# A listing is only a possible match until its edition and checkout terms are confirmed.
+LISTINGS = {
+    WHISKYSITE: (
+        (0, "Tamnavulin Sherry Cask", "https://www.whiskysite.nl/en/tamnavulin-sherry-cask.html"),
+        (1, "Redbreast Lustau", "https://www.whiskysite.nl/en/redbreast-lustau-070-ltr-46.html"),
+        (2, "Glenfiddich 12 Years Old", "https://www.whiskysite.nl/en/glenfiddich-12-years-old.html"),
+    ),
+    WIO: (
+        (
+            2,
+            "Glenfiddich 12 Year Old Whisky",
+            "https://whiskyinternationalonline.com/products/glenfiddich-12-year-old-whisky-40",
+        ),
+    ),
+}
+
+
+def read_overseas(shop, listing, html, today):
+    index, name, url = listing
+    bottle = BOTTLES[index]
+    page = Page()
+    page.feed(html)
+    if page.heading is None:
+        raise ValueError("제품명 누락")
+    text = " ".join(page.lines[page.heading : page.heading + 120])
+    strength = f"{bottle.abv_tenths // 10}%"
+    if shop == WHISKYSITE:
+        currency, symbol = "EUR", "€"
+        title = f"{name} 0,70 ltr {strength}"
+        schema_name = name.split()[0] + " " + title
+        note = "네덜란드 세금 포함 표시가 · 한국행 결제 시 현지 세금 제외 여부와 운임을 확인하세요."
+    else:
+        currency, symbol = "GBP", "£"
+        title = schema_name = f"{name} {strength}"
+        note = "영국 VAT 제외 표시가 · 한국행 판매가와 운임을 확인하세요."
+        if not re.search(r"Size\s*:?\s*70cl\b", text) or not re.search(rf"ABV\s*:?\s*{strength}", text):
+            raise ValueError("규격 변경")
+    items = [p for p in page.products if p.get("name") == schema_name]
+    if len(items) != 1 or not text.startswith(title) or page.lines[page.heading] != title:
+        raise ValueError("상품 변경")
+    info = items[0]["offers"]
+    if (
+        info.get("@type") != "Offer"
+        or info["url"].partition("?")[0] != url
+        or info["priceCurrency"] != currency
+    ):
+        raise ValueError("주소 또는 통화 변경")
+    if not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,2})?", str(info["price"])):
+        raise ValueError("금액 확인 필요")
+    price = Decimal(str(info["price"]))
+    label = f"{price:.2f}"
+    if currency == "EUR":
+        label = label.replace(".", ",")
+    displayed = text.split(title, 1)[1][:300]
+    if not price or not re.search(rf"{symbol}\s*{re.escape(label)}(?!\d)", displayed):
+        raise ValueError("표시가 불일치")
+    if info.get("priceValidUntil") and date.fromisoformat(info["priceValidUntil"]) < today:
+        raise ValueError("가격 만료")
+    stock = {"InStock": True, "SoldOut": False, "OutOfStock": False}.get(
+        str(info.get("availability")).split("/")[-1]
+    )
+    if str(info.get("inventoryLevel")) == "0":
+        stock = False
+    return Offer(
+        bottle,
+        shop,
+        currency,
+        price,
+        None,
+        None,
+        None,
+        stock,
+        None,
+        url,
+        today,
+        1,
+        "직배송",
+        "대한민국",
+        "해외 공개 페이지",
+        note=note,
+        confirmed=False,
+    )
+
+
+def _refresh_shop(shop):
+    rows, errors = [], []
+    for n, listing in enumerate(LISTINGS[shop]):
+        if n:
+            time.sleep(2)
+        index, _, url = listing
+        try:
+            with urlopen(url, timeout=8) as response:
+                if response.geturl() != url:
+                    raise ValueError("주소 변경")
+                raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise ValueError("문서 크기 초과")
+            now = datetime.now().astimezone()
+            row = read_overseas(shop, listing, raw.decode(), now.date())
+            rows.append(replace(row, checked_at=now.isoformat(timespec="seconds")))
+        except HTTPError as exc:
+            errors.append(f"{shop} · {NAMES[index]} · HTTP {exc.code}")
+            if exc.code in (403, 429):
+                break
+        except (OSError, HTTPException):
+            errors.append(f"{shop} · {NAMES[index]} · 연결 실패")
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            errors.append(f"{shop} · {NAMES[index]} · 상품 정보 재확인")
+    return rows, errors
+
+
+def refresh_overseas():
+    offers, errors = [], []
+    with ThreadPoolExecutor(max_workers=len(LISTINGS)) as pool:
+        for rows, issues in pool.map(_refresh_shop, LISTINGS):
+            offers.extend(rows)
+            errors.extend(issues)
     return offers, errors

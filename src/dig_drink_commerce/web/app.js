@@ -51,7 +51,7 @@ async function call(op = "view", body = {}) {
     return false;
   }
   busy = true;
-  if (op === "refresh") $("updates").textContent = "데일리샷 3종과 환율을 확인하고 있습니다…";
+  if (op === "refresh") $("updates").textContent = "국내 3건과 해외 4건, 환율 4종을 확인하고 있습니다…";
   $("refresh").disabled = true;
   try {
     const res = await fetch("/api", {
@@ -60,7 +60,7 @@ async function call(op = "view", body = {}) {
         "Content-Type": "application/json",
         "X-Session": document.querySelector("meta[name=session]").content,
       },
-      body: JSON.stringify({ op, ...body, ...(data ? { budget } : {}) }),
+      body: JSON.stringify({ op, ...(data ? { budget } : {}), ...body }),
     });
     const state = await res.json();
     if (!res.ok) {
@@ -107,7 +107,7 @@ function render() {
         ([code, r]) =>
           `<span>${code} ${fmt(r.rate)}원 · ${esc(r.source)} ${esc(r.day)}${r.failed ? " (참고용)" : ""}</span>`,
       )
-      .join("") || "가격·환율 갱신을 누르면 국내 3종과 환율 4종을 조회합니다.";
+      .join("") || "갱신 시 국내 3건 · 해외 4건 · 환율 4종 조회";
   document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
   let rows =
     tab === "pick"
@@ -121,6 +121,7 @@ function render() {
   rows = rows.filter((p) =>
     [p.name, p.original, p.country, p.category, ...p.tags].join(" ").toLowerCase().includes(query),
   );
+  rows = filtered(rows);
   if ($("sort").value === "low") rows.sort((a, b) => cheapest(a) - cheapest(b));
   current = rows.find((p) => p.id === selected) || rows[0];
   selected = current?.id || "";
@@ -157,12 +158,12 @@ function priceRow(r, i) {
     ["상품가", fmt(r.price) + " " + r.currency],
     ["배송비", fmt(r.shipping) + (r.shipping == null ? "" : " " + r.currency)],
     ["환율", fmt(r.krw_per_unit) + (r.krw_per_unit == null ? "" : "원")],
-    ["추가 비용", r.included ? "포함" : won(r.extras_krw)],
+    [r.tax ? "세금 외 비용" : "추가 비용", r.included ? "포함" : won(r.extras_krw)],
   ];
   return `<details class="prices"><summary><div><b>${esc(r.seller)} · ${esc(r.region)}</b><small>${esc(r.method)} · ${esc(r.source)} · ${esc(r.checked_at ? r.checked_at.slice(0, 16).replace("T", " ") : r.observed)}</small></div>${badge(r.status, r.status === "예산 이내" ? "" : r.status === "예산 초과" ? "warn" : "dim")}<div class="money"><strong>${esc(amount)} ﹀</strong><small>${esc(subtype)}</small></div></summary>
  <div class="cost"><div class="tiles">${tiles.map(([k, v]) => `<div><small>${k}</small>${esc(v)}</div>`).join("")}</div>
- <p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
- <div class="row">${link(r.url, "판매처에서 확인")}<button data-quote="${i}">확인한 가격 입력</button></div></div></details>`;
+ ${r.tax ? taxSummary(r.tax) : ""}<p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
+ <div class="row">${link(r.url, "판매처에서 확인")}${deliveryLink(r)}<button data-quote="${i}">${r.method === "직배송" ? "세금 계산 · 견적 입력" : "확인한 가격 입력"}</button></div></div></details>`;
 }
 function detail() {
   const p = current;
@@ -201,6 +202,7 @@ function detail() {
 const positions = new Map();
 function changeTab(next, force = "") {
   positions.set(tab, selected);
+  if (next !== "all") criteria = null;
   tab = next;
   selected = force || positions.get(tab) || selected;
   $("search").value = "";
@@ -351,7 +353,8 @@ function offerForm(r = {}) {
   const flag = (x) => (x === "예" ? true : x === "아니요" ? false : null);
   form(
     "한 병 견적 · " + current.name,
-    "판매처에서 확인한 내용만 입력하세요. 모르는 비용은 비우고, 무료일 때만 0을 적으세요. 부대비용에는 별도 세금과 수수료를 합산합니다.",
+    (r.source === "해외 공개 페이지" ? r.note + " " : "") +
+      "모르는 비용은 비우고 무료일 때만 0을 적으세요. 해외 견적은 현지 세금·내륙 운임을 상품가에, 국제 운임·보험료는 배송비에 입력하세요.",
     specFields(bottle) +
       input("seller", "판매처", r.seller, "required") +
       input("region", "지점 또는 배송 국가", r.region, "required") +
@@ -360,7 +363,6 @@ function offerForm(r = {}) {
       dropdown("currency", "통화", ["KRW", "USD", "EUR", "GBP", "JPY"], r.currency) +
       input("price", "상품가", r.price, decimal + " required") +
       input("shipping", "배송비 (상품과 같은 통화)", r.shipping, decimal) +
-      input("extras_krw", "부대비용 (원)", r.extras_krw, 'type="number" min="0"') +
       input(
         "krw_per_unit",
         "수동 환율 (비우면 자동)",
@@ -369,14 +371,16 @@ function offerForm(r = {}) {
       ) +
       input("observed", "가격 확인일", data.day, 'type="date" required') +
       input("valid_days", "가격 유효 일수 (0~30)", 7, 'type="number" min="0" max="30" required') +
-      input("note", "비용 출처 · 메모") +
+      input("note", "비용 출처 · 메모", r.source === "직접 입력" ? r.note : "") +
       dropdown("available", "재고 있음", yn) +
       dropdown("korea_delivery_or_pickup", "한국 직배송 또는 픽업 가능", yn) +
-      '<label class="wide"><input name="included" type="checkbox"> 부대비용이 이미 포함됨</label><label class="wide"><input name="confirmed" type="checkbox"> 출시판과 제품 규격을 모두 확인함</label>',
+      taxFields(r) +
+      '<label class="wide"><input name="confirmed" type="checkbox"> 출시판과 제품 규격을 모두 확인함</label>',
     (d) => ({
       op: "save",
       row: {
         ...specData(d),
+        ...taxData(d),
         seller: d.seller,
         region: d.region,
         url: d.url,
@@ -396,6 +400,7 @@ function offerForm(r = {}) {
       },
     }),
   );
+  bindTax();
 }
 function watchForm() {
   const b = bottle;
@@ -426,4 +431,3 @@ function tasteForm(r = {}) {
     }),
   );
 }
-call();

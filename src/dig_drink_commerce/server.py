@@ -8,6 +8,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .adapters import customs, freellmapi
 from .storage import encode
 
 STATIC = Path(__file__).with_name("web")
@@ -41,6 +42,7 @@ def make_server(session, port=0):
                 "/": ("index.html", "text/html"),
                 "/app.css": ("app.css", "text/css"),
                 "/app.js": ("app.js", "text/javascript"),
+                "/extras.js": ("extras.js", "text/javascript"),
             }
             if self.headers.get("Host") != host or self.path not in paths:
                 return self.send_data("{}", status=404)
@@ -61,6 +63,12 @@ def make_server(session, port=0):
                 if not 1 <= size <= 8_000_000:
                     raise ValueError("파일은 합계 5MB까지 지원합니다.")
                 data = json.loads(self.rfile.read(size))
+                if data["op"] in ("llm_check", "llm_search"):
+                    return self.send_data(encode(freellmapi.handle(data)))
+                if data["op"] == "customs":
+                    return self.send_data(encode(customs.fetch_rates()))
+                if data["op"] == "tax":
+                    return self.send_data(encode(customs.estimate(data["row"])))
                 with lock:
                     result = encode(session.action(data))
             except (

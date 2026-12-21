@@ -106,6 +106,10 @@ def report(state, price_order=False):
                     row["status"],
                     f"{total:,}원 · 100mL당 {row['per_100ml']:,}원" if total is not None else "총액 보류",
                 )
+                if tax := row["tax"]:
+                    print(
+                        f"    예상 세금 {tax['total']:,}원 · 관세 {tax['duty']:,}원 · 주세 {tax['liquor']:,}원 · 교육세 {tax['education']:,}원 · 부가세 {tax['vat']:,}원"
+                    )
                 print("   ", row["observed"], row["url"])
 
 

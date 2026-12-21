@@ -55,6 +55,7 @@ class Offer:
     confirmed: bool = True
     blocked: str = ""
     checked_at: str = ""
+    tax: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,19 @@ def evaluate(target: Bottle, offer: Offer, budget: int, today: date | None = Non
         return Result(seller, "규격 불일치")
     if target.bottles != 1:
         return Result(seller, "묶음 · 비교 제외")
+    if offer.source == "해외 공개 페이지":
+        if offer.blocked:
+            return Result(seller, offer.blocked)
+        if not offer.observed or not 0 <= ((today or date.today()) - offer.observed).days <= offer.valid_days:
+            return Result(seller, "가격 재확인")
+        return Result(
+            seller,
+            "품절"
+            if offer.available is False
+            else "재고 미확인"
+            if offer.available is None
+            else "출시판·배송 확인",
+        )
     if not offer.confirmed or any(
         any(token in x.strip().lower() for token in ("?", "미상", "미확인", "unknown", "미지정"))
         for x in (target.edition, target.vintage, target.batch, target.cask)
@@ -86,6 +100,8 @@ def evaluate(target: Bottle, offer: Offer, budget: int, today: date | None = Non
         return Result(seller, "가격 재확인")
     if offer.rate_day and not 0 <= (today - offer.rate_day).days <= 7:
         return Result(seller, "환율 재확인")
+    if offer.tax and date.fromisoformat(offer.tax["day"]) != today:
+        return Result(seller, "과세환율 재확인")
     if offer.available is not True:
         return Result(seller, "품절" if offer.available is False else "재고 미확인")
     if offer.korea_delivery_or_pickup is not True:
@@ -111,7 +127,7 @@ def evaluate(target: Bottle, offer: Offer, budget: int, today: date | None = Non
     converted = krw_from_amount(format(subtotal, "f"), format(offer.krw_per_unit, "f"))
     if not converted or int(converted) <= 0:
         raise ValueError("원화 환산 범위를 확인하세요.")
-    total = int(converted) + offer.extras_krw
+    total = int(converted) + offer.extras_krw + (offer.tax["total"] if offer.tax else 0)
     unit_price = rounded_won(Fraction(total * 100, target.ml))
     return Result(seller, "예산 이내" if total <= budget else "예산 초과", total, unit_price)
 

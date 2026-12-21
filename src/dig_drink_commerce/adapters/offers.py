@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from ..comparison import Bottle, Offer
+from .customs import estimate
 from .drink import catalog
 
 CURRENCIES = ("KRW", "USD", "EUR", "GBP", "JPY")
@@ -89,6 +90,16 @@ def parse_row(row):
     fees = integer("extras_krw", 10**10, low=0) if row.get("extras_krw") is not None else None
     if included and fees not in (0, None):
         raise ValueError("included")
+    tax = None
+    if row.get("tax_mode", "manual") != "manual":
+        if not flag("tax_confirmed", False):
+            raise ValueError("세액과 과세환율 확인이 필요합니다.")
+        day("tax_day")
+        tax = estimate(row)
+    elif row.get("tax") or any(
+        row.get(k) not in ("", None) for k in ("customs_rate", "customs_usd", "duty_pct", "tax_day")
+    ):
+        raise ValueError("tax_mode")
     url = string("url")
     try:
         u = urlsplit(url)
@@ -133,6 +144,7 @@ def parse_row(row):
         bool(included),
         flag("confirmed", False) is True,
         checked_at=timestamp,
+        tax=tax,
     )
 
 

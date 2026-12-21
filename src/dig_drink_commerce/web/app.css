@@ -508,6 +508,56 @@ dialog::backdrop {
 .wide {
   grid-column: 1/-1;
 }
+[hidden] {
+  display: none !important;
+}
+.taxBox,
+#ai,
+.estimate {
+  padding: 14px;
+  border-radius: 12px;
+  background: #f2f1ea;
+  margin: 8px 0;
+  font-size: 14px;
+}
+.estimate {
+  background: #e2ece5;
+}
+.estimate small {
+  display: block;
+}
+.estimate .tiles {
+  margin: 8px 0;
+}
+#ai summary,
+#aiStatus,
+#rateInfo,
+#taxResult,
+#filters {
+  color: var(--green);
+}
+#ai summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+#ai[open] summary,
+#activeFilter {
+  margin-bottom: 15px;
+}
+#fees,
+#taxPanel button,
+#includedLabel {
+  margin-top: 10px;
+}
+#taxPanel a {
+  margin-left: 8px;
+}
+#filters {
+  font-size: 13px;
+}
+#taxPanel .tiles {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .fields input[type="checkbox"] {
   width: auto;
   vertical-align: middle;
