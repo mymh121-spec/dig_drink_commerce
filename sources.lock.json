@@ -1,0 +1,14 @@
+{
+  "ddc_drink_core": {
+    "repository": "https://github.com/mymh121-spec/dig_drink.git",
+    "commit": "ec18ea1135229a2d26dcb0de11f9793f609ea9bf",
+    "sibling": "dig_drink",
+    "files": ["catalog.py", "catalog_data.json", "discovery.py", "notebook.py"]
+  },
+  "ddc_fcc_pricing": {
+    "repository": "https://github.com/mymh121-spec/FCC-future-commerce-challenge-261122.git",
+    "commit": "36f9dbd4b7a65e87f254d6b5895aa389e4b8f510",
+    "sibling": "FCC-future-commerce-challenge-261122-work",
+    "files": ["api_data/offer_pricing.py"]
+  }
+}

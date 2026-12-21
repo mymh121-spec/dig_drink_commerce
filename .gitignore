@@ -1,0 +1,28 @@
+# Local environments, generated packages, downloaded Git objects
+.venv/
+.build/
+.sources/
+dist/
+build/
+*.egg-info/
+*.whl
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.coverage
+# Notes, databases, credentials and local exports
+.env*
+*.pem
+*.key
+*.db*
+*.sqlite*
+*.log
+*.txt
+*.csv
+*.jsonl
+private/
+data/
+notes/
+exports/
+.DS_Store
