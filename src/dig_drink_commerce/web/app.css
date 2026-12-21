@@ -255,6 +255,32 @@ aside {
 .find input {
   background: #f8f7f2;
 }
+#releaseFilters label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+  font-size: 14px;
+}
+#gap {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--green);
+}
+.release {
+  margin: 14px 0;
+  border-left: 3px solid var(--copper);
+  padding: 10px 14px;
+  background: #f7f3ea;
+  font-size: 14px;
+}
+.release small {
+  display: block;
+  margin-top: 5px;
+}
+.release a {
+  margin-right: 14px;
+}
 #seller {
   margin-bottom: 8px;
   color: var(--green);
@@ -666,6 +692,10 @@ form .solid,
   }
 }
 @media (max-width: 580px) {
+  nav button {
+    font-size: 12px;
+    padding: 12px 2px;
+  }
   .facts {
     grid-template-columns: 1fr;
   }

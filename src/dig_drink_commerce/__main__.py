@@ -48,14 +48,14 @@ def demo(budget: int):
                 print(f"  {row.seller} · {row.status}{cost}")
 
 
-def report(state, price_order=False, seller=None):
+def report(state, price_order=False, seller=None, rare=False):
     print("처리 엔진 ·", state["engine"])
     print(("가상 시음 · " if state["sample"] else "") + state["summary"])
     for warning in state["errors"]:
         print(warning)
     if state["message"]:
         print(state["message"])
-    if not seller and not state["picks"]:
+    if not seller and not rare and not state["picks"]:
         print("선호 근거 부족 · 긍정적으로 평가한 향미가 필요합니다.")
     for code, rate in state["rates"].items():
         print(
@@ -81,6 +81,9 @@ def report(state, price_order=False, seller=None):
             ]
             if bottles:
                 picks.append(dict(item, bottles=bottles))
+    if rare:
+        picks = [p for p in (picks if seller else items.values()) if p["release"]]
+        picks.sort(key=lambda p: p["release"]["domestic"])
     if price_order:
         picks.sort(key=cost)
     for item in picks:
@@ -88,8 +91,19 @@ def report(state, price_order=False, seller=None):
             "\n"
             + item["name"]
             + " · "
-            + (seller or ", ".join(dict.fromkeys(r["term"] for r in item["reasons"] if r["positive"])))
+            + (
+                seller
+                or (
+                    item["release"]["seller"]
+                    if rare
+                    else ", ".join(dict.fromkeys(r["term"] for r in item["reasons"] if r["positive"]))
+                )
+            )
         )
+        if release := item["release"]:
+            domestic = "있음" if release["domestic"] else "없음"
+            print(f"  {release['kind']} · {release['outturn']}병 한정 · 앱 내 국내 견적 {domestic}")
+            print("  한국 배송 안내", release["shipping_url"])
         if not item["bottles"]:
             print("  견적 없음")
         for bottle in item["bottles"]:
@@ -106,7 +120,9 @@ def report(state, price_order=False, seller=None):
                 bottle["batch"],
                 bottle["cask"],
             )
-            if seller and not bottle["rows"]:
+            if rare and not any(r["source"] == "해외 공개 페이지" for r in bottle["rows"]):
+                print("   조회 필요", item["url"])
+            elif seller and not bottle["rows"]:
                 print("   조회 필요", bottle["stores"][seller])
             if (trend := bottle["trend"]) and not seller:
                 print(f"    관측일 {trend['days']}개 · 일별 최저가 범위 {trend['low']:,}~{trend['high']:,}원")
@@ -142,6 +158,7 @@ def main():
     parser.add_argument("--journal", nargs="+", type=Path, help="읽을 TXT·MD 파일")
     parser.add_argument("--offers", type=Path, help="UTF-8 견적 JSON")
     parser.add_argument("--market", action="store_true", help="출처와 함께 추천 상품 표시")
+    parser.add_argument("--rare", action="store_true", help="해외 한정판과 독립병입만 표시")
     parser.add_argument("--refresh", action="store_true", help="고정된 공개 상품과 환율 조회")
     parser.add_argument(
         "--seller",
@@ -163,6 +180,7 @@ def main():
             args.offers,
             args.refresh,
             args.market,
+            args.rare,
             args.price_order,
             args.db,
             args.seller,
@@ -187,7 +205,7 @@ def main():
             from .server import serve
 
             return serve(session, not args.no_open, args.port)
-        report(session.view(args.budget), args.price_order, args.seller)
+        report(session.view(args.budget), args.price_order, args.seller, args.rare)
     finally:
         store.close()
 

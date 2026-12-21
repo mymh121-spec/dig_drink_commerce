@@ -10,6 +10,7 @@ from . import engine
 from .adapters import market, rates
 from .adapters.drink import Journal, catalog, example
 from .adapters.offers import parse_offers, parse_row
+from .adapters.releases import RELEASES
 from .comparison import Bottle, batch, group_quotes
 from .storage import key
 
@@ -177,6 +178,8 @@ class Session:
             by_product.setdefault(spec.catalog_id, []).append(spec)
         for pid, product in catalog().items():
             bottles = []
+            release = RELEASES.get(pid)
+            special = None
             for b in by_product.get(pid, []):
                 rows = []
                 for i in grouped.get(b, []):
@@ -184,6 +187,8 @@ class Session:
                     data.pop("bottle")
                     rows.append({**data, **vars(results[i])})
                 rows.sort(key=lambda x: (x["total_krw"] is None, x["total_krw"] or 0))
+                if release and b == release.bottle:
+                    special = release.summary(rows)
                 bottles.append(
                     dict(
                         **asdict(b),
@@ -196,6 +201,7 @@ class Session:
             items.append(
                 {
                     "id": pid,
+                    "release": special,
                     "name": product.korean_name,
                     "original": product.name,
                     # The upstream tasting evidence also describes a separate 750 mL release.
@@ -214,6 +220,7 @@ class Session:
         fx, failed = self.store.rates()
         return {
             "engine": engine.backend(),
+            "overseas_count": sum(map(len, market.LISTINGS.values())),
             "budget": budget,
             "day": date.today().isoformat(),
             "items": items,

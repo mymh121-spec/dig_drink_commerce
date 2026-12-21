@@ -1,6 +1,6 @@
 # 한 병 · dig_drink_commerce
 
-**v0.8.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업·택배와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
+**v0.9.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업·택배와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
 
 [개발 내역과 검증 기준](docs/DEVELOPMENT_PLAN.md) · [시음 메모 예제](examples/tasting.md) · [견적 예제](examples/offers.json) · [연결한 원본 커밋](sources.lock.json)
 
@@ -36,7 +36,7 @@ $env:DDC_ENGINE = "rust"
 ## 첫 번째 비교
 
 1. **시음 메모 열기**에서 [가상 기록](examples/tasting.md)이나 직접 적은 TXT·Markdown을 선택한다. 미리 보기에서 중복 수와 제품 연결을 확인하고 잘못 연결된 제품을 변경한다. 적용 전까지 기존 추천을 유지한다.
-2. **오늘의 추천**에서 추천 이유로 쓰인 문장과 제품 설명을 대조한다. 긍정적인 기록이 없으면 전체 제품에서 직접 선택한다. 카탈로그는 원본 16종과 [글렌피딕 12년](https://shop.us.glenfiddich.com/products/glenfiddich-12-year-old) 1종으로 시작한다.
+2. **오늘의 추천**에서 추천 이유로 쓰인 문장과 제품 설명을 대조한다. 긍정적인 기록이 없으면 전체 제품에서 직접 선택한다. 카탈로그는 원본 16종, [글렌피딕 12년](https://shop.us.glenfiddich.com/products/glenfiddich-12-year-old), 해외 한정판과 독립병입 10종으로 총 27종이다.
 3. **가격·환율 갱신**을 누르거나 **견적 가져오기**에서 JSON 파일을 선택한다. 금액을 펼쳐 비용과 출처를 본다. 해외 상품은 판매처 링크에서 한국 배송 조건을 확인한 다음 **세금 계산 · 견적 입력**에서 비용을 확인하고 저장한다. 현재 자동 주문·결제는 지원하지 않는다.
 4. **목표가 설정**에서 한 병 예산과 별개로 알림 금액을 정한다. 확인된 총액이 기준 이하면 앱 안에 한 번 표시한다. 관심 해제는 0원을 입력한다. 재등록하거나 목표 금액을 바꾸면 다시 확인한다. 갱신은 앱을 사용하면서 직접 실행한다. 앱이 꺼져 있는 동안에는 조회하지 않는다.
 5. 마신 뒤 **시음 추가**에서 좋았던 향과 아쉬운 점을 따로 기록한다. 시음 기록 탭에서 정정하거나 재시음을 추가할 수 있다. 구매처 방문만으로 시음한 제품으로 분류하지 않는다.
@@ -53,7 +53,34 @@ $env:DDC_ENGINE = "rust"
 
 ## 판매처와 환율 범위
 
-**2026-12-21 조회 확인** · 국내 3개 판매처 9건, 해외 2개 판매처 4건을 자동 조회한다. 기존 해외 참고 자료 3건은 별도로 유지한다. 링크에 표시되는 매장과 가격은 달라질 수 있다. 처음 표시되는 참고 자료에는 예산 판정이나 알림을 적용하지 않는다.
+**2026-12-21 조회 확인** · 국내 3개 판매처 9건, 해외 5개 판매처 14건을 자동 조회한다. 기존 해외 참고 자료 3건은 별도로 유지한다. 링크에 표시되는 매장과 가격은 달라질 수 있다. 처음 표시되는 참고 자료에는 예산 판정이나 알림을 적용하지 않는다.
+
+### 해외 한정판과 독립병입
+
+상단의 **해외 한정판**에서 시음 기록 없이도 10종을 둘러볼 수 있다. **가격·환율 갱신**을 누르면 등록된 국내외 상품의 표시가와 재고를 읽는다. **독립병입**과 **온라인 한정판** 중 하나를 선택하거나 캐스크 번호로 검색한다. 예를 들어 `102130`을 입력하면 같은 판매처의 휘슬피그 10년 두 병 중 52.5% 제품만 남는다.
+
+**국내 견적 없는 제품만**은 앱에 같은 규격으로 등록된 국내 원화 픽업·택배 견적이 있는지 확인한다. 규격 확인을 마친 견적만 집계하며 가상 자료는 제외한다. 품절·기한 만료 여부는 가격 비교에서 별도로 표시한다. 국내 견적이 있어도 실제로 구매 가능한지는 매장에 확인해야 한다.
+
+2026-12-21 제품 선정 당시 데일리샷·키햐·술담화에서 공개 검색으로 확인되는 상품 중 아래 캐스크와 일치하는 판매 페이지를 찾지 못했다. 국내 모든 매장의 재고나 수입 여부까지 확인한 결과는 아니다. 앱이 매번 국내 사이트 전체를 검색하지는 않는다.
+
+![해외 한정판에서 캐스크별 표시가와 한국 배송 안내를 확인하는 화면](docs/releases.png)
+
+| 판매처 | 제품과 캐스크 | 용량 · 도수 | 병입 수량 | 규격 출처 |
+|---|---|---|---:|---|
+| Whiskybase Shop | [글렌카담 2011 아카이브스 #800060](https://shop.whiskybase.com/us/glencadam-2011-arc-archives.html) | 700mL · 57.3% | 151병 | [Whiskybase 273418](https://www.whiskybase.com/whiskies/whisky/273418) |
+| Whiskybase Shop | [티니닉 2008 아카이브스 #706271](https://shop.whiskybase.com/us/teaninich-2008-arc-archives.html) | 700mL · 52.4% | 266병 | [Whiskybase 270942](https://www.whiskybase.com/whiskies/whisky/270942) |
+| Whiskybase Shop | [링크우드 2007 아카이브스 #805406](https://shop.whiskybase.com/us/linkwood-2007-archives.html) | 700mL · 59.5% | 280병 | [Whiskybase 138551](https://www.whiskybase.com/whiskies/whisky/138551) |
+| Whiskybase Shop | [아벨라워 2008 아카이브스 #801193](https://shop.whiskybase.com/us/aberlour-2008-arc-archives.html) | 700mL · 55.5% | 200병 | [Whiskybase 273395](https://www.whiskybase.com/whiskies/whisky/273395) |
+| The GlenAllachie | [글렌알라키 2009 마데이라 #7652](https://shop.theglenallachie.com/products/online-exclusive-the-glenallachie-2009-madeira-hogshead-single-cask-7652) | 700mL · 59.5% | 284병 | [Whiskybase 313522](https://www.whiskybase.com/whiskies/whisky/313522) |
+| The GlenAllachie | [글렌알라키 2012 아몬틸라도 #6460](https://shop.theglenallachie.com/products/online-exclusive-the-glenallachie-2012-amontillado-hogshead-single-cask-6460) | 700mL · 59.7% | 354병 | [Whiskybase 313526](https://www.whiskybase.com/whiskies/whisky/313526) |
+| The GlenAllachie | [메이클 토어 2021 PX #9113](https://shop.theglenallachie.com/products/online-exclusive-4-0-2021-pedro-ximenez-sherry-hogshead-9113) | 700mL · 64.3% | 355병 | [Whiskybase 314345](https://www.whiskybase.com/whiskies/whisky/314345) |
+| Whisky-Online Shop | [휘슬피그 10년 라이 #102222](https://www.whisky-online.com/products/whistlepig-rye-whiskey-single-barrel-102222-whisky-online-exclusive) | 750mL · 53.1% | 120병 | 판매처 사양표 |
+| Whisky-Online Shop | [휘슬피그 10년 라이 #102130](https://www.whisky-online.com/products/whistlepig-rye-whiskey-single-barrel-102130-whisky-online-exclusive) | 750mL · 52.5% | 120병 | 판매처 사양표 |
+| Whisky-Online Shop | [글렌드로낙 1992 셰리 버트 #220](https://www.whisky-online.com/products/glendronach-1992-2018-26-year-old-single-cask-220-whisky-online-exclusive) | 700mL · 54.7% | 457병 | 판매처 사양표 |
+
+- [Whiskybase Shop](https://shop.whiskybase.com/us/service/shipping-rates/)에서 독립병입 브랜드 Archives의 The Fishes of Samoa 시리즈 4종을 조회한다. 현지 세금 포함 표시가이며 국제 운임은 포장 무게에 따라 달라진다.
+- [The GlenAllachie](https://shop.theglenallachie.com/pages/shipping-costs-and-information) 공식 숍의 온라인 전용 병입 3종과 [Whisky-Online Shop](https://www.whisky-online.com/pages/delivery-information-international)의 전용 캐스크 3종을 조회한다. 휘슬피그의 수량은 750mL 본품 기준이다.
+- **한국 배송 안내**에서 국가별 조건을 확인한다. 상품별 배송 가능 여부, 실제 운임, 세금과 부대비용을 확인할 때까지 해외 표시가는 총액이나 목표가 판정에 사용하지 않는다. 판매처별 신상품 자동 수집은 지원하지 않는다.
 
 ### 키햐와 술담화
 
@@ -125,7 +152,7 @@ $env:DDC_ENGINE = "rust"
 
 ## 데이터 보관
 
-선택한 메모는 현재 서버 프로세스의 메모리에서만 읽는다. 같은 주소를 연 로컬 탭들은 세션을 공유한다. 갱신 요청은 고정한 상품 주소 13개와 시세 환율에 사용한다. 관세청 환율 조회와 선택형 FreeLLMAPI 요청은 각각의 버튼으로 실행한다. 입력한 판매처 주소는 사용자가 링크를 열 때만 브라우저에서 방문한다.
+선택한 메모는 현재 서버 프로세스의 메모리에서만 읽는다. 같은 주소를 연 로컬 탭들은 세션을 공유한다. 갱신 요청은 고정한 상품 주소 23개와 시세 환율에 사용한다. 관세청 환율 조회와 선택형 FreeLLMAPI 요청은 각각의 버튼으로 실행한다. 입력한 판매처 주소는 사용자가 링크를 열 때만 브라우저에서 방문한다.
 
 Windows 저장 위치는 `%LOCALAPPDATA%\dig_drink_commerce\private.sqlite3`다. 직접 입력한 시음 평가와 정정 이력, 견적·가격 이력, 관심 목록과 알림, 마지막 환율을 평문 SQLite에 저장한다. 기존 dig_drink DB는 수정하지 않는다. 테스트할 때는 `--db`로 별도 파일을 지정한다. 개인 메모와 DB를 공개 저장소 밖에 둔다.
 
@@ -141,6 +168,10 @@ Windows 저장 위치는 `%LOCALAPPDATA%\dig_drink_commerce\private.sqlite3`다.
 # 참고 자료 확인 또는 공개 가격과 환율 조회
 .\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --market
 .\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --refresh
+
+# 해외 한정판과 독립병입 검색
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --rare
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --refresh --rare --seller "Whiskybase Shop"
 
 # 갱신은 등록 상품 전체에 적용하고 결과만 판매처별로 표시한다.
 .\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --refresh --seller 키햐

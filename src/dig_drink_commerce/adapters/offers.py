@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from ..comparison import Bottle, Offer
 from . import customs
 from .drink import catalog, match_names
+from .releases import RELEASES
 
 CURRENCIES = ("KRW", "USD", "EUR", "GBP", "JPY")
 BOTTLES = [
@@ -91,6 +92,8 @@ def _parse(row, resolved):
         string("cask", ""),
         integer("bottles", 100, 1),
     )
+    if pid in RELEASES and bottle != RELEASES[pid].bottle:
+        raise ValueError("등록된 한정판의 출시판·빈티지·캐스크·용량·도수와 일치해야 합니다.")
     method = string("method")
     if method not in ("픽업", "직배송", "국내 택배"):
         raise ValueError("method")

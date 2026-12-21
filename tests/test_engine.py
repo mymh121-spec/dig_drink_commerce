@@ -136,6 +136,9 @@ class NativeParity(unittest.TestCase):
             quote(price="11.50", shipping=0, krw_per_unit=1),
             quote(price="999999999.999999", shipping=0, krw_per_unit="999999999.999999"),
         ]
+        for row in rows:
+            if release := drink.RELEASES.get(row["catalog_id"]):
+                row.update(asdict(release.bottle))
         raw = json.dumps(rows)
 
         def run():

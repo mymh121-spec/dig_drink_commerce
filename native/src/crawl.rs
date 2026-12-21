@@ -26,6 +26,16 @@ const URLS: &[&str] = &[
     "https://www.sooldamhwa.com/damhwaMarket/detail/93",
     "https://m.kihya.com/goods/goods_view.php?goodsNo=1000018886",
     "https://www.sooldamhwa.com/damhwaMarket/detail/1264",
+    "https://shop.whiskybase.com/us/glencadam-2011-arc-archives.html",
+    "https://shop.whiskybase.com/us/teaninich-2008-arc-archives.html",
+    "https://shop.whiskybase.com/us/linkwood-2007-archives.html",
+    "https://shop.whiskybase.com/us/aberlour-2008-arc-archives.html",
+    "https://shop.theglenallachie.com/products/online-exclusive-the-glenallachie-2009-madeira-hogshead-single-cask-7652",
+    "https://shop.theglenallachie.com/products/online-exclusive-the-glenallachie-2012-amontillado-hogshead-single-cask-6460",
+    "https://shop.theglenallachie.com/products/online-exclusive-4-0-2021-pedro-ximenez-sherry-hogshead-9113",
+    "https://www.whisky-online.com/products/whistlepig-rye-whiskey-single-barrel-102222-whisky-online-exclusive",
+    "https://www.whisky-online.com/products/whistlepig-rye-whiskey-single-barrel-102130-whisky-online-exclusive",
+    "https://www.whisky-online.com/products/glendronach-1992-2018-26-year-old-single-cask-220-whisky-online-exclusive",
 ];
 
 #[pyfunction]

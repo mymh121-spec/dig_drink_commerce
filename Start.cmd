@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 if exist ".venv\Scripts\python.exe" (
-  ".venv\Scripts\python.exe" -c "from importlib.metadata import version; import sys; sys.exit(version('dig-drink-commerce')!='0.8.0')" 2>nul
+  ".venv\Scripts\python.exe" -c "from importlib.metadata import version; import sys; sys.exit(version('dig-drink-commerce')!='0.9.0')" 2>nul
   if not errorlevel 1 goto ready
 )
 python.exe -X utf8 tools\bootstrap.py --fetch --try-rust

@@ -16,7 +16,7 @@ from urllib.response import addinfourl
 
 from .. import engine
 from ..comparison import Offer
-from . import korean
+from . import korean, releases
 from .offers import BOTTLES
 
 DOMESTIC = [
@@ -262,17 +262,25 @@ WIO = "Whisky International Online"
 # A listing is only a possible match until its edition and checkout terms are confirmed.
 LISTINGS = {
     WHISKYSITE: (
-        (0, "Tamnavulin Sherry Cask", "https://www.whiskysite.nl/en/tamnavulin-sherry-cask.html"),
-        (1, "Redbreast Lustau", "https://www.whiskysite.nl/en/redbreast-lustau-070-ltr-46.html"),
-        (2, "Glenfiddich 12 Years Old", "https://www.whiskysite.nl/en/glenfiddich-12-years-old.html"),
+        (BOTTLES[0], "Tamnavulin Sherry Cask", "https://www.whiskysite.nl/en/tamnavulin-sherry-cask.html"),
+        (BOTTLES[1], "Redbreast Lustau", "https://www.whiskysite.nl/en/redbreast-lustau-070-ltr-46.html"),
+        (
+            BOTTLES[2],
+            "Glenfiddich 12 Years Old",
+            "https://www.whiskysite.nl/en/glenfiddich-12-years-old.html",
+        ),
     ),
     WIO: (
         (
-            2,
+            BOTTLES[2],
             "Glenfiddich 12 Year Old Whisky",
             "https://whiskyinternationalonline.com/products/glenfiddich-12-year-old-whisky-40",
         ),
     ),
+    **{
+        shop: tuple((r.bottle, r.title, r.url) for r in releases.RELEASES.values() if r.seller == shop)
+        for shop in releases.SHIPPING
+    },
 }
 
 
@@ -283,16 +291,20 @@ def storefronts():
         for listing in listings:
             links.setdefault(listing.bottle, {})[seller] = listing.url
     for seller, listings in LISTINGS.items():
-        for index, _, url in listings:
-            links[BOTTLES[index]][seller] = url
+        for bottle, _, url in listings:
+            links.setdefault(bottle, {})[seller] = url
     return links
 
 
 def read_overseas(shop, listing, html, today):
-    index, name, url = listing
-    bottle = BOTTLES[index]
+    bottle, name, url = listing
     page = Page()
     page.feed(html)
+    if shop in releases.SHIPPING:
+        release = releases.RELEASES[bottle.catalog_id]
+        if (shop, listing) != (release.seller, (release.bottle, release.title, release.url)):
+            raise ValueError("등록된 상품과 불일치")
+        return releases.read(release, html, page, today)
     if page.heading is None:
         raise ValueError("제품명 누락")
     text = " ".join(page.lines[page.heading : page.heading + 120])
@@ -360,7 +372,9 @@ def _refresh_shop(shop):
     for n, listing in enumerate(LISTINGS[shop]):
         if n:
             time.sleep(2)
-        index, _, url = listing
+        bottle, name, url = listing
+        release = releases.RELEASES.get(bottle.catalog_id)
+        label = f"{shop} · {release.name if release else name}"
         try:
             with urlopen(url, timeout=8) as response:
                 if response.geturl() != url:
@@ -372,13 +386,13 @@ def _refresh_shop(shop):
             row = read_overseas(shop, listing, raw.decode(), now.date())
             rows.append(replace(row, checked_at=now.isoformat(timespec="seconds")))
         except HTTPError as exc:
-            errors.append(f"{shop} · {NAMES[index]} · HTTP {exc.code}")
+            errors.append(f"{label} · HTTP {exc.code}")
             if exc.code in (403, 429):
                 break
         except (OSError, HTTPException):
-            errors.append(f"{shop} · {NAMES[index]} · 연결 실패")
-        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            errors.append(f"{shop} · {NAMES[index]} · 상품 정보 재확인")
+            errors.append(f"{label} · 연결 실패")
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError):
+            errors.append(f"{label} · 상품 정보 재확인")
     return rows, errors
 
 

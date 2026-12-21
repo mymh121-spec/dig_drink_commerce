@@ -22,6 +22,7 @@ const selections = new Map();
 const names = {
   pick: "다음에 마실 한 병",
   all: "제품 둘러보기",
+  rare: "해외 한정판과 독립병입",
   watch: "가격을 지켜보는 한 병",
   log: "내가 마신 한 병",
 };
@@ -102,6 +103,13 @@ function cheapest(p) {
 function priceHint(p, shop) {
   const price = cheapest(p);
   if (Number.isFinite(price)) return won(price) + "부터";
+  if (p.release) {
+    const live = chosen(p)?.rows.find((r) => r.source === "해외 공개 페이지");
+    if (!live) return "갱신 전";
+    if (live.blocked || live.status === "가격 재확인") return live.status;
+    const stock = live.available === true ? "재고 표시" : live.status;
+    return `${fmt(live.price)} ${live.currency} 표시가 · ${stock}`;
+  }
   if (!shop) {
     if (p.bottles.some((b) => b.rows.length)) return "가격 확인 필요";
     return p.bottles.some((b) => Object.keys(b.stores).length) ? "갱신 전" : "견적 없음";
@@ -115,6 +123,8 @@ function priceHint(p, shop) {
 function render() {
   const query = $("search").value.trim().toLowerCase();
   $("headline").textContent = names[tab];
+  $("releaseFilters").hidden = tab !== "rare";
+  $("search").placeholder = tab === "rare" ? "제품명, 캐스크 번호, 향미 검색" : "이름, 향미, 생산국 검색";
   $("engine").textContent = " · " + data.engine;
   $("summary").textContent =
     (data.sample ? "예시 메모 · " : "내 기록 · ") + data.summary + ` · 직접 기록 ${data.entries.length}건`;
@@ -132,11 +142,14 @@ function render() {
         ([code, r]) =>
           `<span>${code} ${fmt(r.rate)}원 · ${esc(r.source)} ${esc(r.day)}${r.failed ? " (참고용)" : ""}</span>`,
       )
-      .join("") || "갱신 시 국내 9건 · 해외 4건 · 환율 4종 조회";
+      .join("") || `갱신 시 국내 9건 · 해외 ${data.overseas_count}건 · 환율 4종 조회`;
   if ($("seller").options.length === 1) {
     const names = new Set(data.items.flatMap((p) => p.bottles.flatMap((b) => Object.keys(b.stores))));
     for (const name of names) $("seller").add(new Option(name, name));
   }
+  const rare = data.items.filter((p) => p.release);
+  for (const option of $("seller").options)
+    option.hidden = tab === "rare" && option.value !== "" && !rare.some((p) => p.release.seller === option.value);
   document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
   let rows =
     tab === "pick"
@@ -144,14 +157,21 @@ function render() {
       : data.items.filter(
           (p) =>
             tab === "all" ||
+            (tab === "rare" && p.release &&
+              (!$("kind").value || p.release.kind === $("kind").value) &&
+              (!$("gap").checked || !p.release.domestic)) ||
             (tab === "log" && p.tasted) ||
             (tab === "watch" && p.bottles.some((b) => b.target)),
         );
   rows = rows.filter((p) =>
-    [p.name, p.original, p.country, p.category, ...p.tags].join(" ").toLowerCase().includes(query),
+    [p.name, p.original, p.country, p.category, p.release?.seller, p.release?.kind, ...p.tags].join(" ").toLowerCase().includes(query),
   );
   if ($("seller").value) rows = rows.filter((p) => choicesFor(p).length);
   rows = filtered(rows);
+  if (tab === "rare") {
+    $("summary").textContent = `${rows.length}종 · 국내 견적 유무는 이 앱에 등록된 같은 규격 기준입니다.`;
+    rows.sort((a,b) => Number(a.release.domestic) - Number(b.release.domestic));
+  }
   if ($("sort").value === "low") rows.sort((a, b) => cheapest(a) - cheapest(b));
   current = rows.find((p) => p.id === selected) || rows[0];
   selected = current?.id || "";
@@ -161,14 +181,16 @@ function render() {
         const shop = $("seller").value;
         const active = chosen(p);
         const amount = esc(priceHint(p, shop));
-        const info = shop
+        const info = p.release && tab === "rare"
+          ? `${p.release.kind} · ${active.ml}mL · ${active.abv_tenths/10}% · ${p.release.outturn}병`
+          : shop
           ? shop + " · " + active.ml + "mL"
           : [...new Set(p.reasons.filter((r) => r.positive).map((r) => r.term))].join(" · ");
         return `<button class="item ${p === current ? "selected" : ""}" data-id="${esc(p.id)}"><span class="num">${String(i + 1).padStart(2, "0")}</span><span><span class="name">${esc(p.name)}</span><small>${esc(info || p.category)}${p.tasted ? " · 시음함" : ""}</small><span class="amount">${amount}</span></span></button>`;
       })
       .join("") || '<p class="empty">표시할 제품이 없습니다.</p>';
   if (!current) {
-    const text = query
+    const text = tab === "rare" ? "조건에 맞는 한정판이 없습니다. 병입 유형 또는 판매처를 변경하세요." : query
       ? "다른 검색어를 입력해 보세요."
       : tab === "pick"
         ? "추천할 근거가 부족해요. 좋아한 향을 기록하거나 전체 제품을 확인하세요."
@@ -230,6 +252,13 @@ function channelSummary(rows) {
   return `<div class="channel"><b>${verdict}</b>${badge(sample ? "가상 견적" : "한 병 예상 총액")}
   <small>국내 · ${esc(local.seller)} ${won(local.total_krw)} &nbsp; / &nbsp; 직구 · ${esc(overseas.seller)} ${won(overseas.total_krw)}</small></div>`;
 }
+function releaseSummary(r) {
+  if (!r) return "";
+  return `<section class="release"><b>${esc(r.kind)} · ${r.outturn}병 한정</b> &nbsp;
+    ${badge(r.domestic ? "국내 견적 있음" : "국내 견적 없음", "dim")}
+    <small>국내 견적은 이 앱에 등록된 같은 규격 기준입니다. 배송 가능 여부와 최종 운임은 결제 전에 확인하세요.</small>
+    ${link(r.shipping_url, "한국 배송 안내")}${link(r.spec_url, "병입 정보")}</section>`;
+}
 function historySummary(b) {
   const t = b.trend;
   if (!t) return "";
@@ -253,6 +282,7 @@ function detail() {
       .map((t) => badge(t))
       .join("")}</div></div>
  <div class="facts"><div><h3>${data.sample ? "예시 메모" : "내 시음"} · 추천 근거</h3>${p.reasons.map((r) => `<p class="fact">${esc(r.text)}<small>${r.positive ? "선호" : "아쉬움"} · ${esc(r.drink)} · ${esc(r.day)}</small></p>`).join("") || "연결된 추천 근거가 없습니다."}</div><div><h3>제품 설명</h3>${esc(p.description)}${link(p.url, "제품 출처")}</div></div>
+ ${releaseSummary(p.release)}
  <div class="subhead"><h3>한 병 가격 비교</h3><button id="newOffer">＋ 견적 입력</button></div>
  ${
    bottle
@@ -303,9 +333,10 @@ $("detail").addEventListener("click", (e) => {
   if (d.edit) tasteForm(data.entries.find((r) => r.id === Number(d.edit)));
 });
 $("search").oninput = render;
+$("kind").onchange = $("gap").onchange = render;
 $("seller").onchange = () => {
   criteria = null;
-  changeTab("all", "", true);
+  changeTab(tab === "rare" ? "rare" : "all", "", true);
 };
 $("sort").onchange = render;
 $("budget").onchange = () => call();

@@ -14,6 +14,7 @@ from ddc_drink_core.discovery import Tasting, discover, read_journal
 from ddc_drink_core.notebook import Note, notes_from_markdown
 
 from .. import engine
+from .releases import RELEASES
 
 
 @lru_cache(maxsize=1)
@@ -34,6 +35,7 @@ def catalog():
             checked_on="2026-12-21",
         )
     )
+    items.extend(r.product() for r in RELEASES.values())
     return {p.catalog_id: p for p in items}
 
 
