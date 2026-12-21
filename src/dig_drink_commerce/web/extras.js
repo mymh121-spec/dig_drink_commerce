@@ -82,6 +82,15 @@ function bindTax() {
   let revision = 0;
   const clear = () => {
     revision++;
+    const domestic = fields.method.value === "국내 택배";
+    if (domestic) {
+      fields.tax_mode.value = "manual";
+      fields.currency.value = "KRW";
+      fields.krw_per_unit.value = "";
+    }
+    for (const option of fields.tax_mode.options) option.disabled = domestic && option.value !== "manual";
+    for (const option of fields.currency.options) option.disabled = domestic && option.value !== "KRW";
+    fields.krw_per_unit.disabled = domestic;
     const manual = fields.tax_mode.value === "manual";
     $("taxPanel").hidden = manual;
     $("taxPanel")
@@ -103,7 +112,7 @@ function bindTax() {
       return;
     }
     if (name === "currency") fields.customs_rate.value = "";
-    if (name === "tax_mode") fields.extras_krw.value = "";
+    if (name === "tax_mode" || name === "method") fields.extras_krw.value = "";
     if (["currency", "customs_usd", "customs_rate"].includes(name))
       $("rateInfo").textContent = "통화와 과세환율을 확인하세요.";
     if (

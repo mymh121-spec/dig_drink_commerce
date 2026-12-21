@@ -1,6 +1,6 @@
 # 한 병 · dig_drink_commerce
 
-**v0.6.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업가와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
+**v0.7.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업·택배와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
 
 [개발 내역과 검증 기준](docs/DEVELOPMENT_PLAN.md) · [시음 메모 예제](examples/tasting.md) · [견적 예제](examples/offers.json) · [연결한 원본 커밋](sources.lock.json)
 
@@ -29,7 +29,27 @@ python.exe -X utf8 tools/bootstrap.py --fetch
 
 ## 판매처와 환율 범위
 
-**2026-12-21 조회 확인** · 국내 3건, 해외 2개 판매처 4건을 자동 조회한다. 기존 해외 참고 자료 3건은 별도로 유지한다. 링크에 표시되는 매장과 가격은 달라질 수 있다. 처음 표시되는 참고 자료에는 예산 판정이나 알림을 적용하지 않는다.
+**2026-12-21 조회 확인** · 국내 3개 판매처 9건, 해외 2개 판매처 4건을 자동 조회한다. 기존 해외 참고 자료 3건은 별도로 유지한다. 링크에 표시되는 매장과 가격은 달라질 수 있다. 처음 표시되는 참고 자료에는 예산 판정이나 알림을 적용하지 않는다.
+
+### 키햐와 술담화
+
+**판매처별 제품 보기**에서 키햐 또는 술담화를 고른 뒤 **가격·환율 갱신**을 누른다. 왼쪽은 선택한 판매처의 지원 제품과 규격을 보여준다. 오른쪽에서는 같은 제품과 규격을 파는 다른 매장도 비교한다. 등록 링크는 갱신 전에도 열 수 있다.
+
+| 제품 | 키햐 | 술담화 |
+|---|---|---|
+| 탐나불린 셰리 캐스크 700mL 40% | [픽업](https://m.kihya.com/goods/goods_view.php?goodsNo=1000014619) | — |
+| 글렌피딕 12년 700mL 40% | [픽업](https://m.kihya.com/goods/goods_view.php?goodsNo=1000015010) | — |
+| 솔송주 375mL 13% | [국내 택배](https://m.kihya.com/goods/goods_view.php?goodsNo=1000006807) | [국내 택배](https://www.sooldamhwa.com/damhwaMarket/detail/93) |
+| 감홍로 360mL 40% | [국내 택배](https://m.kihya.com/goods/goods_view.php?goodsNo=1000018886) | — |
+| 감홍로 400mL 40% | — | [국내 택배](https://www.sooldamhwa.com/damhwaMarket/detail/1264) |
+
+- **국내 택배**는 일반 지역 한 병 기준이다. 키햐는 조건부 배송비 구간표와 실제 표시 운임을, 술담화는 페이지의 무료 배송 기준과 구조화된 국내 배송비를 대조한다. 금액이 불일치하면 총액과 알림을 보류한다. 제주·도서산간 등 지역 추가 운임과 별도 쿠폰은 반영하지 않는다. 수입 세금은 적용하지 않는다.
+- **키햐 픽업**은 매장 선택 전의 표시가만 보여준다. 방문할 지점의 재고와 수령 조건을 확인한 뒤 **확인한 가격 입력**에서 지점명과 비용을 저장한다. 확인 전에는 최저 총액과 알림에서 제외한다.
+- Windows에서 Python이 키햐 인증서 체인을 검증하지 못할 경우 Windows 기본 `curl.exe`로 등록된 키햐 상품만 다시 요청한다. 두 경로 모두 HTTPS 인증서 검증을 사용한다. 연결 실패 시 기존 조회값은 참고용으로 남는다.
+
+[솔송주 375mL 비교 화면](docs/solsongju.png)
+
+### 데일리샷과 해외 판매처
 
 | 고정 규격 | 국내 지점 표시가 갱신 | 해외 표시가·재고 갱신 | 해외 수동 확인 |
 |---|---|---|---|
@@ -80,7 +100,7 @@ python.exe -X utf8 tools/bootstrap.py --fetch
 
 ## 데이터 보관
 
-선택한 메모는 현재 서버 프로세스의 메모리에서만 읽는다. 같은 주소를 연 로컬 탭들은 세션을 공유한다. 갱신 요청은 고정한 상품 주소 7개와 시세 환율에 사용한다. 관세청 환율 조회와 선택형 FreeLLMAPI 요청은 각각의 버튼으로 실행한다. 입력한 판매처 주소는 사용자가 링크를 열 때만 브라우저에서 방문한다.
+선택한 메모는 현재 서버 프로세스의 메모리에서만 읽는다. 같은 주소를 연 로컬 탭들은 세션을 공유한다. 갱신 요청은 고정한 상품 주소 13개와 시세 환율에 사용한다. 관세청 환율 조회와 선택형 FreeLLMAPI 요청은 각각의 버튼으로 실행한다. 입력한 판매처 주소는 사용자가 링크를 열 때만 브라우저에서 방문한다.
 
 Windows 저장 위치는 `%LOCALAPPDATA%\dig_drink_commerce\private.sqlite3`다. 직접 입력한 시음 평가와 정정 이력, 견적·가격 이력, 관심 목록과 알림, 마지막 환율을 평문 SQLite에 저장한다. 기존 dig_drink DB는 수정하지 않는다. 테스트할 때는 `--db`로 별도 파일을 지정한다. 개인 메모와 DB를 공개 저장소 밖에 둔다.
 
@@ -96,6 +116,10 @@ Windows 저장 위치는 `%LOCALAPPDATA%\dig_drink_commerce\private.sqlite3`다.
 # 참고 자료 확인 또는 공개 가격과 환율 조회
 .\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --market
 .\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --refresh
+
+# 갱신은 등록 상품 전체에 적용하고 결과만 판매처별로 표시한다.
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --refresh --seller 키햐
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --refresh --seller 술담화
 
 # 공개 사이트에 연결하지 않는 테스트
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v

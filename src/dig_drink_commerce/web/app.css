@@ -255,6 +255,22 @@ aside {
 .find input {
   background: #f8f7f2;
 }
+#seller {
+  margin-bottom: 8px;
+  color: var(--green);
+  font-weight: bold;
+}
+.storeList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 13px;
+  margin: 10px 0;
+  align-items: center;
+}
+.storeList a {
+  margin: 0;
+}
 #list {
   max-height: 73vh;
   overflow: auto;

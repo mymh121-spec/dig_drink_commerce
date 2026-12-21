@@ -70,10 +70,10 @@ def parse_row(row):
         integer("bottles", 100, 1),
     )
     method = string("method")
-    if method not in ("픽업", "직배송"):
+    if method not in ("픽업", "직배송", "국내 택배"):
         raise ValueError("method")
     c = string("currency")
-    if c not in CURRENCIES:
+    if c not in CURRENCIES or (method == "국내 택배" and c != "KRW"):
         raise ValueError("currency")
     price = money("price")
     if price is None:

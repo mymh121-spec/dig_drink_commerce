@@ -1,4 +1,4 @@
-"""Three fixed product pairs. Never fetch an imported URL or derive a request from a journal."""
+"""Fetch only fixed listings. Neither imported quotes nor journal text enter a request."""
 
 import json
 import re
@@ -13,6 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from ..comparison import Offer
+from . import korean
 from .offers import BOTTLES
 
 DOMESTIC = [
@@ -169,7 +170,7 @@ def read_daily(index, html, today):
     )
 
 
-def refresh_domestic():
+def _refresh_daily():
     offers, errors = [], []
     for i, url in enumerate(DOMESTIC):
         try:
@@ -199,6 +200,42 @@ def refresh_domestic():
     return offers, errors
 
 
+def _refresh_domestic_shop(shop):
+    if shop == "데일리샷":
+        return _refresh_daily()
+    rows, errors = [], []
+    for n, listing in enumerate(korean.LISTINGS[shop]):
+        if n:
+            time.sleep(1)
+        label = f"{shop} · {listing.bottle.edition}"
+        try:
+            page = Page()
+            page.feed(korean.fetch(listing, urlopen))
+            now = datetime.now().astimezone()
+            row = korean.read(listing, page, now.date())
+            rows.append(replace(row, checked_at=now.isoformat(timespec="seconds")))
+            if row.method == korean.DELIVERY and row.shipping is None:
+                errors.append(label + " · 배송비 확인 필요")
+        except HTTPError as exc:
+            errors.append(label + f" · HTTP {exc.code}")
+            if exc.code in (403, 429):
+                break
+        except (OSError, HTTPException):
+            errors.append(label + " · 연결 실패")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+            errors.append(label + " · 상품 정보 재확인")
+    return rows, errors
+
+
+def refresh_domestic():
+    offers, errors = [], []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for rows, issues in pool.map(_refresh_domestic_shop, ["데일리샷", *korean.LISTINGS]):
+            offers.extend(rows)
+            errors.extend(issues)
+    return offers, errors
+
+
 WHISKYSITE = "Whiskysite.nl"
 WIO = "Whisky International Online"
 # A listing is only a possible match until its edition and checkout terms are confirmed.
@@ -216,6 +253,18 @@ LISTINGS = {
         ),
     ),
 }
+
+
+def storefronts():
+    """Let the UI show exact supported sizes and source links even before a refresh."""
+    links = {BOTTLES[i]: {"데일리샷": url} for i, url in enumerate(DOMESTIC)}
+    for seller, listings in korean.LISTINGS.items():
+        for listing in listings:
+            links.setdefault(listing.bottle, {})[seller] = listing.url
+    for seller, listings in LISTINGS.items():
+        for index, _, url in listings:
+            links[BOTTLES[index]][seller] = url
+    return links
 
 
 def read_overseas(shop, listing, html, today):

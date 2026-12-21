@@ -48,13 +48,13 @@ def demo(budget: int):
                 print(f"  {row.seller} · {row.status}{cost}")
 
 
-def report(state, price_order=False):
+def report(state, price_order=False, seller=None):
     print(("가상 시음 · " if state["sample"] else "") + state["summary"])
     for warning in state["errors"]:
         print(warning)
     if state["message"]:
         print(state["message"])
-    if not state["picks"]:
+    if not seller and not state["picks"]:
         print("선호 근거 부족 · 긍정적으로 평가한 향미가 필요합니다.")
     for code, rate in state["rates"].items():
         print(
@@ -70,6 +70,16 @@ def report(state, price_order=False):
 
     items = {x["id"]: x for x in state["items"]}
     picks = [items[x] for x in state["picks"]]
+    if seller:
+        picks = []
+        for item in items.values():
+            bottles = [
+                dict(b, rows=[r for r in b["rows"] if r["seller"] == seller])
+                for b in item["bottles"]
+                if seller in b["stores"]
+            ]
+            if bottles:
+                picks.append(dict(item, bottles=bottles))
     if price_order:
         picks.sort(key=cost)
     for item in picks:
@@ -77,7 +87,7 @@ def report(state, price_order=False):
             "\n"
             + item["name"]
             + " · "
-            + ", ".join(dict.fromkeys(r["term"] for r in item["reasons"] if r["positive"]))
+            + (seller or ", ".join(dict.fromkeys(r["term"] for r in item["reasons"] if r["positive"])))
         )
         if not item["bottles"]:
             print("  견적 없음")
@@ -95,6 +105,8 @@ def report(state, price_order=False):
                 bottle["batch"],
                 bottle["cask"],
             )
+            if seller and not bottle["rows"]:
+                print("   조회 필요", bottle["stores"][seller])
             for row in bottle["rows"]:
                 total = row["total_krw"]
                 print(
@@ -103,6 +115,9 @@ def report(state, price_order=False):
                     row["region"],
                     row["price"],
                     row["currency"],
+                    (f"일반 배송비 {row['shipping']:,}원" if row["shipping"] is not None else "배송비 미확인")
+                    if row["method"] == "국내 택배"
+                    else row["method"],
                     row["status"],
                     f"{total:,}원 · 100mL당 {row['per_100ml']:,}원" if total is not None else "총액 보류",
                 )
@@ -114,6 +129,7 @@ def report(state, price_order=False):
 
 
 def main():
+    from .adapters.market import storefronts
     from .adapters.offers import parse_offers
     from .service import Session
     from .storage import Store, default_db
@@ -122,8 +138,13 @@ def main():
     parser.add_argument("--budget", type=int, default=150000, help="한 병 예산(원)")
     parser.add_argument("--journal", nargs="+", type=Path, help="읽을 TXT·MD 파일")
     parser.add_argument("--offers", type=Path, help="UTF-8 견적 JSON")
-    parser.add_argument("--market", action="store_true", help="출처와 함께 표시한 3종 비교")
+    parser.add_argument("--market", action="store_true", help="출처와 함께 추천 상품 표시")
     parser.add_argument("--refresh", action="store_true", help="고정된 공개 상품과 환율 조회")
+    parser.add_argument(
+        "--seller",
+        choices=sorted({seller for stores in storefronts().values() for seller in stores}),
+        help="터미널에서 해당 판매처의 등록 상품만 표시",
+    )
     parser.add_argument("--price-order", action="store_true", help="한 병 예상 총액순")
     parser.add_argument("--ui", action="store_true", help="로컬 PC 화면 시작")
     parser.add_argument("--no-open", action="store_true", help="브라우저 자동 실행 생략")
@@ -132,7 +153,18 @@ def main():
     args = parser.parse_args()
     if not 0 < args.budget <= 10**10 or not 0 <= args.port <= 65535:
         parser.error("예산과 포트를 확인하세요.")
-    if not any((args.ui, args.journal, args.offers, args.refresh, args.market, args.price_order, args.db)):
+    if not any(
+        (
+            args.ui,
+            args.journal,
+            args.offers,
+            args.refresh,
+            args.market,
+            args.price_order,
+            args.db,
+            args.seller,
+        )
+    ):
         return demo(args.budget)
     store = Store(args.db or (default_db() if args.ui else ":memory:"))
     try:
@@ -152,7 +184,7 @@ def main():
             from .server import serve
 
             return serve(session, not args.no_open, args.port)
-        report(session.view(args.budget), args.price_order)
+        report(session.view(args.budget), args.price_order, args.seller)
     finally:
         store.close()
 

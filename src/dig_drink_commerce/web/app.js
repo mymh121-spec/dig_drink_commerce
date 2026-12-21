@@ -51,7 +51,8 @@ async function call(op = "view", body = {}) {
     return false;
   }
   busy = true;
-  if (op === "refresh") $("updates").textContent = "국내 3건과 해외 4건, 환율 4종을 확인하고 있습니다…";
+  if (op === "refresh")
+    $("updates").textContent = "데일리샷·키햐·술담화와 해외 판매처, 환율을 확인하고 있습니다…";
   $("refresh").disabled = true;
   try {
     const res = await fetch("/api", {
@@ -80,13 +81,36 @@ async function call(op = "view", body = {}) {
     $("refresh").disabled = false;
   }
 }
+function choicesFor(p) {
+  const shop = $("seller").value;
+  return shop ? p.bottles.filter((b) => Object.hasOwn(b.stores, shop)) : p.bottles;
+}
 function chosen(p) {
-  const list = p.bottles;
+  const list = choicesFor(p);
   const active = list.find((x) => x.spec === selections.get(p.id));
   return (tab === "watch" && !active?.target ? list.find((b) => b.target) : active) || list[0];
 }
 function cheapest(p) {
-  return Math.min(...(chosen(p)?.rows || []).map((r) => r.total_krw).filter((n) => n != null));
+  const shop = $("seller").value;
+  return Math.min(
+    ...(chosen(p)?.rows || [])
+      .filter((r) => !shop || r.seller === shop)
+      .map((r) => r.total_krw)
+      .filter((n) => n != null),
+  );
+}
+function priceHint(p, shop) {
+  const price = cheapest(p);
+  if (Number.isFinite(price)) return won(price) + "부터";
+  if (!shop) {
+    if (p.bottles.some((b) => b.rows.length)) return "가격 확인 필요";
+    return p.bottles.some((b) => Object.keys(b.stores).length) ? "갱신 전" : "견적 없음";
+  }
+  const quote = chosen(p)?.rows.find((r) => r.seller === shop);
+  if (!quote) return "갱신 전";
+  if (quote.status === "수령 미확인" && quote.method === "픽업" && quote.currency === "KRW")
+    return won(quote.price) + " · 매장 확인";
+  return quote.status;
 }
 function render() {
   const query = $("search").value.trim().toLowerCase();
@@ -107,7 +131,11 @@ function render() {
         ([code, r]) =>
           `<span>${code} ${fmt(r.rate)}원 · ${esc(r.source)} ${esc(r.day)}${r.failed ? " (참고용)" : ""}</span>`,
       )
-      .join("") || "갱신 시 국내 3건 · 해외 4건 · 환율 4종 조회";
+      .join("") || "갱신 시 국내 9건 · 해외 4건 · 환율 4종 조회";
+  if ($("seller").options.length === 1) {
+    const names = new Set(data.items.flatMap((p) => p.bottles.flatMap((b) => Object.keys(b.stores))));
+    for (const name of names) $("seller").add(new Option(name, name));
+  }
   document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
   let rows =
     tab === "pick"
@@ -121,6 +149,7 @@ function render() {
   rows = rows.filter((p) =>
     [p.name, p.original, p.country, p.category, ...p.tags].join(" ").toLowerCase().includes(query),
   );
+  if ($("seller").value) rows = rows.filter((p) => choicesFor(p).length);
   rows = filtered(rows);
   if ($("sort").value === "low") rows.sort((a, b) => cheapest(a) - cheapest(b));
   current = rows.find((p) => p.id === selected) || rows[0];
@@ -128,9 +157,13 @@ function render() {
   $("list").innerHTML =
     rows
       .map((p, i) => {
-        const price = cheapest(p);
-        const info = [...new Set(p.reasons.filter((r) => r.positive).map((r) => r.term))].join(" · ");
-        return `<button class="item ${p === current ? "selected" : ""}" data-id="${esc(p.id)}"><span class="num">${String(i + 1).padStart(2, "0")}</span><span><span class="name">${esc(p.name)}</span><small>${esc(info || p.category)}${p.tasted ? " · 시음함" : ""}</small><span class="amount">${isFinite(price) ? won(price) + "부터" : p.bottles.some((b) => b.rows.length) ? "가격 확인 필요" : "견적 없음"}</span></span></button>`;
+        const shop = $("seller").value;
+        const active = chosen(p);
+        const amount = esc(priceHint(p, shop));
+        const info = shop
+          ? shop + " · " + active.ml + "mL"
+          : [...new Set(p.reasons.filter((r) => r.positive).map((r) => r.term))].join(" · ");
+        return `<button class="item ${p === current ? "selected" : ""}" data-id="${esc(p.id)}"><span class="num">${String(i + 1).padStart(2, "0")}</span><span><span class="name">${esc(p.name)}</span><small>${esc(info || p.category)}${p.tasted ? " · 시음함" : ""}</small><span class="amount">${amount}</span></span></button>`;
       })
       .join("") || '<p class="empty">표시할 제품이 없습니다.</p>';
   if (!current) {
@@ -165,9 +198,14 @@ function priceRow(r, i) {
  ${r.tax ? taxSummary(r.tax) : ""}<p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
  <div class="row">${link(r.url, "판매처에서 확인")}${deliveryLink(r)}<button data-quote="${i}">${r.method === "직배송" ? "세금 계산 · 견적 입력" : "확인한 가격 입력"}</button></div></div></details>`;
 }
+function storeLinks(b) {
+  const links = Object.entries(b.stores);
+  if (!links.length) return "";
+  return `<div class="storeList"><small>자동 조회</small>${links.map(([shop, url]) => link(url, shop)).join("")}</div>`;
+}
 function detail() {
   const p = current;
-  const choices = p.bottles;
+  const choices = choicesFor(p);
   bottle = chosen(p);
   const log = data.entries.filter((x) => JSON.parse(x.spec).catalog_id === p.id);
   $("detail").innerHTML =
@@ -180,8 +218,9 @@ function detail() {
  ${
    bottle
      ? `<select class="spec" aria-label="출시판" id="spec">${choices.map((b, i) => `<option value="${i}" ${b === bottle ? "selected" : ""}>${esc(label(b))}</option>`).join("")}</select>
- ${bottle.rows.map(priceRow).join("") || "<p>저장한 견적이 없습니다.</p>"}
- <p class="hint">가격을 눌러 세부 비용을 확인하세요. 해외 가격은 배송 여부와 비용 확인 후 비교합니다.</p>
+ ${storeLinks(bottle)}
+ ${bottle.rows.map(priceRow).join("") || (Object.keys(bottle.stores).length ? "<p>가격·환율 갱신을 누르면 판매가와 재고를 조회합니다.</p>" : "<p>저장한 견적이 없습니다.</p>")}
+ <p class="hint">${bottle.rows.some((r) => r.method === "국내 택배") ? "국내 택배는 일반 지역 한 병 기준입니다. 제주·도서산간 추가 요금은 별도로 확인하세요." : "가격을 눌러 세부 비용을 확인하세요. 매장 미선택 픽업과 배송 미확인 상품은 총액을 보류합니다."}</p>
  <section class="watch"><div class="subhead"><h3>${bottle.target ? `목표 ${won(bottle.target)} · ${bottle.triggered ? "알림 완료" : "대기 중"}` : "관심 제품으로 저장"}</h3>
  <button id="target">${bottle.target ? "목표가 변경" : "목표가 설정"}</button></div>
  ${bottle.history.length ? `<details><summary>최근 가격 이력 ${bottle.history.length}건</summary>${bottle.history.map((r) => `<div class="history"><b>${won(r.total)}</b>${esc(r.day)} · ${link(r.source, r.seller)}</div>`).join("")}</details>` : ""}</section>`
@@ -200,7 +239,8 @@ function detail() {
   $("newOffer").onclick = () => offerForm();
 }
 const positions = new Map();
-function changeTab(next, force = "") {
+function changeTab(next, force = "", keepSeller = false) {
+  if (!keepSeller) $("seller").value = "";
   positions.set(tab, selected);
   if (next !== "all") criteria = null;
   tab = next;
@@ -222,6 +262,10 @@ $("detail").addEventListener("click", (e) => {
   if (d.edit) tasteForm(data.entries.find((r) => r.id === Number(d.edit)));
 });
 $("search").oninput = render;
+$("seller").onchange = () => {
+  criteria = null;
+  changeTab("all", "", true);
+};
 $("sort").onchange = render;
 $("budget").onchange = () => call();
 $("refresh").onclick = () => call("refresh");
@@ -304,6 +348,7 @@ function form(title, hint, fields, send) {
           Object.keys(JSON.parse(x.spec)).every((k) => x[k] === req.row[k]),
         );
         if (b) {
+          if ($("seller").value && !Object.hasOwn(b.stores, $("seller").value)) $("seller").value = "";
           selections.set(current.id, b.spec);
           render();
         }
@@ -357,9 +402,9 @@ function offerForm(r = {}) {
       "모르는 비용은 비우고 무료일 때만 0을 적으세요. 해외 견적은 현지 세금·내륙 운임을 상품가에, 국제 운임·보험료는 배송비에 입력하세요.",
     specFields(bottle) +
       input("seller", "판매처", r.seller, "required") +
-      input("region", "지점 또는 배송 국가", r.region, "required") +
+      input("region", "지점 또는 배송 지역", r.region === "매장 미선택" ? "" : r.region, "required") +
       input("url", "상품 출처 (https)", r.url, 'type="url" required') +
-      dropdown("method", "수령 방식", ["픽업", "직배송"], r.method) +
+      dropdown("method", "수령 방식", ["픽업", "국내 택배", "직배송"], r.method) +
       dropdown("currency", "통화", ["KRW", "USD", "EUR", "GBP", "JPY"], r.currency) +
       input("price", "상품가", r.price, decimal + " required") +
       input("shipping", "배송비 (상품과 같은 통화)", r.shipping, decimal) +
@@ -373,7 +418,7 @@ function offerForm(r = {}) {
       input("valid_days", "가격 유효 일수 (0~30)", 7, 'type="number" min="0" max="30" required') +
       input("note", "비용 출처 · 메모", r.source === "직접 입력" ? r.note : "") +
       dropdown("available", "재고 있음", yn) +
-      dropdown("korea_delivery_or_pickup", "한국 직배송 또는 픽업 가능", yn) +
+      dropdown("korea_delivery_or_pickup", "배송 또는 픽업 가능", yn) +
       taxFields(r) +
       '<label class="wide"><input name="confirmed" type="checkbox"> 출시판과 제품 규격을 모두 확인함</label>',
     (d) => ({

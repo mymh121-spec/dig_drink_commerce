@@ -8,7 +8,7 @@ from datetime import date
 
 from .adapters import market, rates
 from .adapters.drink import Journal, catalog, example
-from .adapters.offers import BOTTLES, parse_offers, parse_row
+from .adapters.offers import parse_offers, parse_row
 from .comparison import Bottle, evaluate
 from .storage import key
 
@@ -67,7 +67,12 @@ class Session:
             and (r.url, r.region) not in {(l.url, l.region) for l in live}
         ]
         self.store.save([*stale, *live])
-        self.message = f"국내 {len(local)}건 · 해외 {len(foreign)}건 · 환율 {len(refreshed)}종 갱신"
+        counts = " · ".join(
+            f"{name} {sum(r.seller == name for r in local)}건" for name in ("데일리샷", "키햐", "술담화")
+        )
+        self.message = (
+            f"국내 {len(local)}건 ({counts}) · 해외 {len(foreign)}건 · 환율 {len(refreshed)}종 갱신"
+        )
 
     def action(self, request):
         op = request["op"]
@@ -162,7 +167,8 @@ class Session:
                 "SELECT spec FROM watches UNION SELECT spec FROM tastings UNION SELECT spec FROM history"
             )
         ]
-        specs = list(dict.fromkeys([*BOTTLES, *(q.bottle for q in quotes), *saved_specs]))
+        links = market.storefronts()
+        specs = list(dict.fromkeys([*links, *(q.bottle for q in quotes), *saved_specs]))
         for pid, product in catalog().items():
             bottles = []
             for b in specs:
@@ -177,13 +183,24 @@ class Session:
                     data.pop("bottle")
                     rows.append({**data, **asdict(result)})
                 rows.sort(key=lambda x: (x["total_krw"] is None, x["total_krw"] or 0))
-                bottles.append(dict(**asdict(b), spec=key(b), rows=rows, **self.store.tracking(key(b))))
+                bottles.append(
+                    dict(
+                        **asdict(b),
+                        spec=key(b),
+                        stores=links.get(b, {}),
+                        rows=rows,
+                        **self.store.tracking(key(b)),
+                    )
+                )
             items.append(
                 {
                     "id": pid,
                     "name": product.korean_name,
                     "original": product.name,
-                    "description": product.evidence,
+                    # The upstream tasting evidence also describes a separate 750 mL release.
+                    "description": "생산자는 솔송주 13도의 특징으로 솔향을 꼽는다."
+                    if pid == "solsongju-13"
+                    else product.evidence,
                     "url": product.url,
                     "tags": product.flavor_tags,
                     "reasons": reasons.get(pid, []),

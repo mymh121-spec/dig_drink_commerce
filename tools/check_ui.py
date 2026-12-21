@@ -22,6 +22,17 @@ def check(page, origin):
     expect(page.locator(".item")).to_have_count(3)
     Path(".build").mkdir(exist_ok=True)
     page.screenshot(path=".build/desktop.png", full_page=True)
+    page.locator("#seller").select_option("키햐")
+    expect(page.locator(".item")).to_have_count(4)
+    page.locator('[data-id="gamhongro-40"]').click()
+    expect(page.locator("#spec option")).to_contain_text("360mL")
+    page.locator("#seller").select_option("술담화")
+    expect(page.locator(".item")).to_have_count(2)
+    expect(page.locator("#spec option")).to_contain_text("400mL")
+    page.locator('[data-id="solsongju-13"]').click()
+    expect(page.locator(".storeList a")).to_have_count(2)
+    page.locator('[data-tab="pick"]').click()
+    expect(page.locator("#seller")).to_have_value("")
     check_extensions(page)
     page.locator("#journals").set_input_files(
         [{"name": "notes.txt", "mimeType": "text/plain", "buffer": "가상 기록\n바닐라 향이 좋았다.".encode()}]

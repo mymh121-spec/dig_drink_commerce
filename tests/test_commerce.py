@@ -201,7 +201,7 @@ class MarketTests(unittest.TestCase):
         ):
             view = session.action({"op": "refresh"})
         self.assertEqual(len(view["picks"]), 3)
-        self.assertEqual(len(view["errors"]), 8)
+        self.assertEqual(len(view["errors"]), 14)
 
 
 class HistoryTests(unittest.TestCase):

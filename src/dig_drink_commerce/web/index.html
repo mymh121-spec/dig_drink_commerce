@@ -32,7 +32,11 @@
           <button id="journal">시음 메모 열기</button
           ><input id="journals" type="file" accept=".md,.txt" multiple hidden />
           <button id="offers">견적 가져오기</button><input id="json" type="file" accept=".json" hidden />
-          <button class="solid" id="refresh" title="국내 3건과 해외 4건, 환율 4종을 조회합니다">
+          <button
+            class="solid"
+            id="refresh"
+            title="데일리샷 3건, 키햐 4건, 술담화 2건과 해외 4건, 환율 4종을 조회합니다"
+          >
             가격·환율 갱신 ↻
           </button>
         </div>
@@ -55,6 +59,9 @@
       <div class="layout">
         <aside>
           <div class="find">
+            <select id="seller" aria-label="판매처별 제품 보기">
+              <option value="">판매처별 제품 보기</option>
+            </select>
             <input type="search" id="search" placeholder="이름, 향미, 생산국 검색" aria-label="제품 검색" />
           </div>
           <div id="list"></div>
