@@ -1,53 +1,75 @@
-# dig_drink_commerce
+# 한 병 · dig_drink_commerce
 
-“바닐라 향과 무화과 향이 좋았다”라는 기록에서 출발해, 아직 마시지 않은 술을 추천하고 국내 구매와 해외 직배송에 드는 한 병 비용을 비교한다.
+**v0.5.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업가와 해외 직배송 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
 
-**v0.1.0 · 로컬 실행 예제**
+[개발 내역과 검증 기준](docs/DEVELOPMENT_PLAN.md) · [시음 메모 예제](examples/tasting.md) · [견적 예제](examples/offers.json) · [연결한 원본 커밋](sources.lock.json)
 
-[개발 계획과 완료 조건](docs/DEVELOPMENT_PLAN.md) · [원본 커밋과 파일 목록](sources.lock.json) · [통합 테스트](tests/test_integration.py)
+![가상 메모와 판매처 참고 자료를 표시한 PC 화면](docs/desktop.png)
 
-## 15만 원으로 어떤 한 병을 고를 수 있을까?
+## 실행
 
-아래 표는 **가상 메모와 가상 견적**으로 실행한 결과다. 카탈로그와 추천 알고리즘은 dig_drink에서, 통화 환산 함수는 FCC에서 가져온다. 가격, 규격, 환율, 수령 가능 여부는 모두 예제용이다.
-
-| 추천 제품과 근거 | 판매처 | 한 병 예상 총액 | 100mL당 | 예산 판정 |
-|---|---|---:|---:|---|
-| 탐나불린 셰리 캐스크 · 바닐라 | 국내 A | 58,000원 | 8,286원 | 이내 |
-| 같은 출시판 700mL | 해외 B | 61,100원 | 8,729원 | 이내 |
-| 같은 출시판 700mL | 해외 C | 배송비 미확인 | — | 보류 |
-| 레드브레스트 루스타우 에디션 · 무화과 | 해외 E | 146,800원 | 20,971원 | 이내 |
-| 같은 출시판 700mL | 국내 D | 159,000원 | 22,714원 | 초과 |
-
-해외 E는 상품가 78달러와 배송비 14달러에 예제 환율 1,400원을 곱하고 부대비용 18,000원을 더한다. 예산을 146,799원으로 바꾸면 1원 초과로 판정한다. 비용이 빠진 해외 C는 최저가 후보에서 빠진다.
-
-## 실행하기
-
-Git, Python 3.10 이상, uv 0.12.x를 준비한다. Windows에서 Python 3.10.8과 uv 0.12.13으로 확인했다.
+Windows에서 Git, Python 3.10 이상, uv 0.12.x를 준비한 뒤 **`Start.cmd`**를 실행한다. 처음에는 고정된 두 원본 커밋에서 패키지를 빌드한다. 브라우저에서 앱을 쓰는 동안 실행 창을 열어 두고, 종료할 때 창에서 Ctrl+C를 누른다. 앱은 PC 내부 주소 `127.0.0.1`에서만 요청을 받는다.
 
 ```powershell
 git clone https://github.com/mymh121-spec/dig_drink_commerce.git
 cd dig_drink_commerce
 python.exe -X utf8 tools/bootstrap.py --fetch
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --ui
+```
+
+코드를 수정했거나 다른 버전에서 업데이트했으면 설치 명령을 다시 실행한다. 지정한 Git 객체가 형제 저장소 또는 `.sources/`에 있으면 `--fetch` 없이도 설치된다. macOS와 Linux에서는 설치에 `python3 tools/bootstrap.py --fetch`, 실행에 `.venv/bin/python -m dig_drink_commerce --ui`를 사용한다. 검증 환경은 Windows와 Python 3.10.8, uv 0.12.13, Chrome이다.
+
+## 첫 번째 비교
+
+1. **시음 메모 열기**에서 [가상 기록](examples/tasting.md)이나 직접 적은 TXT·Markdown을 선택한다. 미리 보기에서 중복 수와 제품 연결을 확인하고 잘못 연결된 제품을 변경한다. 적용 전까지 기존 추천을 유지한다.
+2. **오늘의 추천**에서 추천 이유로 쓰인 문장과 제품 설명을 대조한다. 긍정적인 기록이 없으면 전체 제품에서 직접 선택한다. 카탈로그는 원본 16종과 [글렌피딕 12년](https://shop.us.glenfiddich.com/products/glenfiddich-12-year-old) 1종으로 시작한다.
+3. **가격·환율 갱신**을 누르거나 **견적 가져오기**에서 JSON 파일을 선택한다. 금액을 펼쳐 비용과 출처를 본다. 해외 상품은 판매처 링크에서 한국 배송 조건을 확인한 다음 **확인한 가격 입력**으로 저장한다. 현재 자동 주문·결제는 지원하지 않는다.
+4. **목표가 설정**에서 한 병 예산과 별개로 알림 금액을 정한다. 확인된 총액이 기준 이하면 앱 안에 한 번 표시한다. 관심 해제는 0원을 입력한다. 재등록하거나 목표 금액을 바꾸면 다시 확인한다. 갱신은 앱을 사용하면서 직접 실행한다. 앱이 꺼져 있는 동안에는 조회하지 않는다.
+5. 마신 뒤 **시음 추가**에서 좋았던 향과 아쉬운 점을 따로 기록한다. 시음 기록 탭에서 정정하거나 재시음을 추가할 수 있다. 구매처 방문만으로 시음한 제품으로 분류하지 않는다.
+
+## 판매처와 환율 범위
+
+**2026-12-21 검증** · 국내 공개 상품 페이지 3건, 해외 수동 확인 3건. 링크에 표시되는 매장과 가격은 달라질 수 있다. 처음 표시되는 참고 자료에는 예산 판정이나 알림을 적용하지 않는다.
+
+| 고정 규격 | 국내 지점 표시가 갱신 | 해외 상품가 확인 및 수동 입력 |
+|---|---|---|
+| 탐나불린 셰리 캐스크 700mL 40% | [데일리샷](https://dailyshot.co/m/item/4330) | [Passion for Whisky](https://www.passionforwhisky.com/en/whisky/scotch-whisky/single-malt-whisky/speyside/tamnavulin-whisky-distillery/41262-tamnavulin-sherry-cask-edition.html) |
+| 레드브레스트 루스타우 700mL 46% | [데일리샷](https://dailyshot.co/m/item/28963) | [The Whisky Shop](https://www.whiskyshop.com/redbreast-lustau) |
+| 글렌피딕 12년 700mL 40% | [데일리샷](https://dailyshot.co/m/item/2329?item=303432) | [Passion for Whisky](https://www.passionforwhisky.com/en/whisky/scotch-whisky/single-malt-whisky/speyside/glenfiddich-whisky-distillery/40543-glenfiddich-12-years-our-original-twelve.html) |
+
+- 데일리샷 상세 페이지에서 제품명·용량·도수·지점 표시가를 대조한다. 전국 최저가와 카드 혜택가는 제외한다. 화면 구조가 바뀌거나 조회에 실패하면 해당 지점의 이전 값은 참고용으로만 남긴다.
+- 해외 두 판매처는 자동 조회 시 HTTP 403을 반환했다. 공개 페이지의 표시 가격은 참고용이다. 제품별 한국 직배송 여부, 배송비, 세금과 수수료는 사용자가 확인해 입력한다. 미확인 항목에 0원을 자동으로 넣지 않는다.
+- FCC에서 [Frankfurter](https://api.frankfurter.dev/v1/latest?base=KRW&symbols=EUR,GBP,USD,JPY)와 [한국은행 ECOS](https://ecos.bok.or.kr/)를 차례로 사용한다. USD·EUR·GBP·JPY 각각 **1단위당 원화**를 기준일과 함께 표시한다. 갱신 실패나 7일이 지난 환율은 비교에서 제외한다. 직접 입력한 환율을 우선한다.
+
+## 내 기록과 견적 작성
+
+- Markdown은 `## 2026년 1월 3일 · 제품명` 다음 줄에 시음 본문을 쓴다. TXT는 파일 이름을 제품명으로 사용한다. `제품명_260103_183000.txt`처럼 날짜를 넣을 수 있다. `notes.txt`는 첫 줄을 제품명으로 읽는다. UTF-8, UTF-16 BOM, CP949를 지원한다.
+- 견적은 [예제](examples/offers.json)와 같은 UTF-8 JSON 배열로 작성한다. `sample: true`인 가상 자료는 이력과 알림에서 제외한다. 예제는 고정 날짜를 사용하므로 유효기간 이후에는 참고용으로만 표시된다. 실제 견적은 날짜와 출처를 직접 확인한 후 `sample`을 뺀다.
+- `catalog_id`와 `edition`, `ml`, `abv_tenths`, `bottles`를 확인한다. 46%는 460이다. 해당 시 `vintage`, `batch`, `cask`를 추가한다. `confirmed`는 규격을 확인한 경우에만 true로 설정한다. 묶음이나 출시판 미상은 보류한다.
+- `price`와 `shipping`은 같은 통화, `extras_krw`는 원화 정수다. 부대비용이 이미 포함됐다면 `included`를 true로 설정한다. `available`과 `korea_delivery_or_pickup` 모두 true일 때만 금액을 비교한다. `observed`는 확인일, `checked_at`은 선택 사항인 시간대 포함 ISO 시각이다. `valid_days`는 0~30일이며 기본 7일이다.
+- 입력 오류가 있는 행은 번호와 필드명을 표시한다. 유효한 행은 계속 비교한다. 직접 입력한 지점별 견적은 저장하고, 파일 견적은 해당 세션에 반영한다. 유효한 실제 가격 관측 내역과 목표가 도달 기록은 로컬 DB에 남는다.
+
+## 데이터 보관
+
+선택한 메모는 현재 서버 프로세스의 메모리에서만 읽는다. 같은 주소를 연 로컬 탭들은 세션을 공유한다. 갱신 요청은 고정한 상품 주소 3개와 환율에만 사용한다. 입력한 판매처 주소는 사용자가 링크를 열 때만 브라우저에서 방문한다.
+
+Windows 저장 위치는 `%LOCALAPPDATA%\dig_drink_commerce\private.sqlite3`다. 직접 입력한 시음 평가와 정정 이력, 견적·가격 이력, 관심 목록과 알림, 마지막 환율을 평문 SQLite에 저장한다. 기존 dig_drink DB는 수정하지 않는다. 테스트할 때는 `--db`로 별도 파일을 지정한다. 개인 메모와 DB를 공개 저장소 밖에 둔다.
+
+## 터미널과 테스트
+
+```powershell
+# 처음 제공한 가상 견적 데모
 .\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --budget 150000
+
+# 시음 파일과 견적 파일로 추천 및 비교
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --journal examples/tasting.md --offers examples/offers.json --price-order
+
+# 참고 자료 확인 또는 공개 가격과 환율 조회
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --market
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --refresh
+
+# 공개 사이트에 연결하지 않는 테스트
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v
 ```
 
-macOS와 Linux에서는 첫 설치에 `python3 tools/bootstrap.py --fetch`, 실행에 `.venv/bin/python -m dig_drink_commerce`를 사용한다. 테스트는 `.venv/bin/python -m unittest discover -s tests -v`로 실행한다.
-
-첫 설치에서 원본 커밋이 필요하면 `--fetch`가 공개 저장소에서 해당 커밋을 받아 `.sources/`에 보관한다. 이후에는 `python.exe tools/bootstrap.py`로 오프라인 재설치할 수 있다. **코드나 잠금 파일을 수정하면 설치를 다시 실행한다.** 실행과 테스트는 `.venv`에 설치한 패키지를 사용한다. 이 프로젝트가 만드는 두 의존 패키지는 PyPI에 배포하지 않는다.
-
-## 세 저장소가 나누는 일
-
-| 저장소 | 통합판에서 설치하는 패키지 | v0.1에서 사용하는 기능 |
-|---|---|---|
-| [dig_drink](https://github.com/mymh121-spec/dig_drink/tree/ec18ea1135229a2d26dcb0de11f9793f609ea9bf) | `ddc-drink-core` | 카탈로그, 시음 기록 해석, 마신 제품 제외, 향미 근거 추출, 단가 표시 |
-| [FCC](https://github.com/mymh121-spec/FCC-future-commerce-challenge-261122/tree/36f9dbd4b7a65e87f254d6b5895aa389e4b8f510) | `ddc-fcc-pricing` | 상품가와 배송비 합계의 원화 환산 |
-| 이 저장소 | `dig-drink-commerce` | 출시판·용량·도수 구분, 수령·재고·비용 확인, 예산 판정과 표시 |
-
-[설치 스크립트](tools/bootstrap.py)는 원본 두 곳의 고정 커밋에서 허용한 파일만 읽고 임시 빌드 폴더에 Python 패키지로 구성한다. 원본이 독자적으로 배포하는 패키지가 생기면 이 단계를 교체한다. 원본 작업 폴더의 수정 사항, 개인 메모, DB, API 키는 읽지 않는다.
-
-## 지금 확인할 수 있는 범위
-
-- 기본 실행에는 계정이나 LLM 키가 필요 없다. 가상 기록 1건과 판매처 견적 5건을 사용한다.
-- 입력 옵션은 한 병 예산 `--budget`이다. 예제는 KRW와 USD를 지원하며, 같은 통화로 표시된 상품가와 배송비를 합산한다.
-- 실제 개인 메모 가져오기, 실시간 판매처·환율 조회, 세액 자동 산정, 알림, 화면 개발은 [다음 단계](docs/DEVELOPMENT_PLAN.md)에 있다. 주문과 결제는 실행하지 않는다.
+터미널 실행은 `--db`를 지정하지 않으면 메모리 DB를 사용한다. [선택적 화면 테스트](tools/check_ui.py)는 Chrome과 Playwright가 필요하다. [설치 스크립트](tools/bootstrap.py)는 원본의 고정 커밋에서 필요한 모듈만 읽어 `ddc-drink-core`와 `ddc-fcc-pricing`을 만들고 이 앱과 함께 설치한다. 원본 작업 폴더의 미커밋 변경 사항은 반영하지 않는다.

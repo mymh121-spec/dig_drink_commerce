@@ -1,0 +1,429 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (v) =>
+  String(v ?? "").replace(
+    /[<>&"']/g,
+    (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+const won = (n) => (n == null ? "미확인" : Number(n).toLocaleString("ko-KR") + "원");
+const fmt = (v) => (v == null ? "미확인" : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 6 }));
+const link = (url, title) =>
+  /^https:\/\//.test(url)
+    ? `<a href="${esc(url)}" target="_blank" rel="noreferrer noopener">${esc(title)} ↗</a>`
+    : "";
+const badge = (s, cls = "") => `<span class="chip ${cls}">${esc(s)}</span>`;
+let data,
+  tab = "pick",
+  selected = "",
+  current,
+  bottle,
+  busy = false;
+const selections = new Map();
+const names = {
+  pick: "다음에 마실 한 병",
+  all: "제품 둘러보기",
+  watch: "가격을 지켜보는 한 병",
+  log: "내가 마신 한 병",
+};
+const product = (id) => data.items.find((p) => p.id === id);
+const label = (b) =>
+  [b.edition, b.vintage, b.batch, b.cask, b.ml + "mL", b.abv_tenths / 10 + "%", b.bottles + "병"]
+    .filter(Boolean)
+    .join(" · ");
+function error(message) {
+  ($("dialog").open ? $("error") : $("updates")).textContent = message;
+}
+function modal(title, html) {
+  $("title").textContent = title;
+  $("modal").innerHTML = html;
+  $("error").textContent = "";
+  if (!$("dialog").open) $("dialog").showModal();
+}
+function closeModal() {
+  $("dialog").close();
+}
+$("close").onclick = closeModal;
+async function call(op = "view", body = {}) {
+  if (busy) return false;
+  const budget = Number($("budget").value);
+  if (data && (!Number.isInteger(budget) || budget < 1 || budget > 1e10)) {
+    error("한 병 예산을 확인하세요.");
+    return false;
+  }
+  busy = true;
+  if (op === "refresh") $("updates").textContent = "데일리샷 3종과 환율을 확인하고 있습니다…";
+  $("refresh").disabled = true;
+  try {
+    const res = await fetch("/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Session": document.querySelector("meta[name=session]").content,
+      },
+      body: JSON.stringify({ op, ...body, ...(data ? { budget } : {}) }),
+    });
+    const state = await res.json();
+    if (!res.ok) {
+      error(state.error || "세션을 다시 열어 주세요.");
+      return false;
+    }
+    data = state;
+    $("budget").value = data.budget;
+    render();
+    return true;
+  } catch (e) {
+    error("로컬 앱 연결을 확인하고 다시 시도하세요.");
+    console.error(e.name);
+    return false;
+  } finally {
+    busy = false;
+    $("refresh").disabled = false;
+  }
+}
+function chosen(p) {
+  const list = p.bottles;
+  const active = list.find((x) => x.spec === selections.get(p.id));
+  return (tab === "watch" && !active?.target ? list.find((b) => b.target) : active) || list[0];
+}
+function cheapest(p) {
+  return Math.min(...(chosen(p)?.rows || []).map((r) => r.total_krw).filter((n) => n != null));
+}
+function render() {
+  const query = $("search").value.trim().toLowerCase();
+  $("headline").textContent = names[tab];
+  $("summary").textContent =
+    (data.sample ? "예시 메모 · " : "내 기록 · ") + data.summary + ` · 직접 기록 ${data.entries.length}건`;
+  $("count").textContent = data.notices.length;
+  $("updates").textContent = [
+    data.message,
+    ...data.errors,
+    data.notices.length ? "목표가에 도달한 제품이 있습니다. 알림을 확인하세요." : "",
+  ]
+    .filter(Boolean)
+    .join(" / ");
+  $("fx").innerHTML =
+    Object.entries(data.rates)
+      .map(
+        ([code, r]) =>
+          `<span>${code} ${fmt(r.rate)}원 · ${esc(r.source)} ${esc(r.day)}${r.failed ? " (참고용)" : ""}</span>`,
+      )
+      .join("") || "가격·환율 갱신을 누르면 국내 3종과 환율 4종을 조회합니다.";
+  document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
+  let rows =
+    tab === "pick"
+      ? data.picks.map(product)
+      : data.items.filter(
+          (p) =>
+            tab === "all" ||
+            (tab === "log" && p.tasted) ||
+            (tab === "watch" && p.bottles.some((b) => b.target)),
+        );
+  rows = rows.filter((p) =>
+    [p.name, p.original, p.country, p.category, ...p.tags].join(" ").toLowerCase().includes(query),
+  );
+  if ($("sort").value === "low") rows.sort((a, b) => cheapest(a) - cheapest(b));
+  current = rows.find((p) => p.id === selected) || rows[0];
+  selected = current?.id || "";
+  $("list").innerHTML =
+    rows
+      .map((p, i) => {
+        const price = cheapest(p);
+        const info = [...new Set(p.reasons.filter((r) => r.positive).map((r) => r.term))].join(" · ");
+        return `<button class="item ${p === current ? "selected" : ""}" data-id="${esc(p.id)}"><span class="num">${String(i + 1).padStart(2, "0")}</span><span><span class="name">${esc(p.name)}</span><small>${esc(info || p.category)}${p.tasted ? " · 시음함" : ""}</small><span class="amount">${isFinite(price) ? won(price) + "부터" : p.bottles.some((b) => b.rows.length) ? "가격 확인 필요" : "견적 없음"}</span></span></button>`;
+      })
+      .join("") || '<p class="empty">표시할 제품이 없습니다.</p>';
+  if (!current) {
+    const text = query
+      ? "다른 검색어를 입력해 보세요."
+      : tab === "pick"
+        ? "추천할 근거가 부족해요. 좋아한 향을 기록하거나 전체 제품을 확인하세요."
+        : tab === "watch"
+          ? "제품에서 목표가를 저장하면 이곳에 모입니다."
+          : "전체 제품에서 마신 술을 선택해 시음을 기록하세요.";
+    $("detail").innerHTML = `<p class="empty">${text}</p><button id="browse">전체 제품 보기</button>`;
+    $("browse").onclick = () => changeTab("all");
+    return;
+  }
+  detail();
+}
+function art(i) {
+  const color = ["#ac5a29", "#245640", "#653c32"][i % 3];
+  return `<div class="art ${["", "alt", "cool"][i % 3]}"><svg viewBox="0 0 72 130" aria-hidden="true"><ellipse cx="37" cy="120" rx="29" ry="5" fill="#241200" opacity=".13"/><path d="M28 11h16v26Q44 42 55 47Q61 50 61 60V112Q61 120 53 120H19Q11 120 11 112V60Q11 50 17 47Q28 42 28 37Z" fill="${color}" stroke="#352b20" stroke-width="1.6"/><rect x="26" y="5" width="20" height="16" rx="2" fill="#302d21"/><path d="M27 14h18M14 109H58" stroke="#f0cb7d" stroke-width="2"/><path d="M32 23V38Q32 45 22 49Q17 53 17 61V103" fill="none" stroke="#fff" opacity=".3" stroke-width="3"/><path d="M12 64L36 58 60 64V98L36 103 12 98Z" fill="#fff4d8"/><circle cx="36" cy="75" r="8" fill="${color}"/><path d="M21 88H51M26 93H46" stroke="#897344" stroke-width="2"/></svg></div>`;
+}
+function priceRow(r, i) {
+  const amount = r.total_krw == null ? fmt(r.price) + " " + r.currency : won(r.total_krw);
+  const subtype = r.total_krw == null ? "상품 표시가 · 총액 보류" : "100mL당 " + won(r.per_100ml);
+  const tiles = [
+    ["상품가", fmt(r.price) + " " + r.currency],
+    ["배송비", fmt(r.shipping) + (r.shipping == null ? "" : " " + r.currency)],
+    ["환율", fmt(r.krw_per_unit) + (r.krw_per_unit == null ? "" : "원")],
+    ["추가 비용", r.included ? "포함" : won(r.extras_krw)],
+  ];
+  return `<details class="prices"><summary><div><b>${esc(r.seller)} · ${esc(r.region)}</b><small>${esc(r.method)} · ${esc(r.source)} · ${esc(r.checked_at ? r.checked_at.slice(0, 16).replace("T", " ") : r.observed)}</small></div>${badge(r.status, r.status === "예산 이내" ? "" : r.status === "예산 초과" ? "warn" : "dim")}<div class="money"><strong>${esc(amount)} ﹀</strong><small>${esc(subtype)}</small></div></summary>
+ <div class="cost"><div class="tiles">${tiles.map(([k, v]) => `<div><small>${k}</small>${esc(v)}</div>`).join("")}</div>
+ <p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
+ <div class="row">${link(r.url, "판매처에서 확인")}<button data-quote="${i}">확인한 가격 입력</button></div></div></details>`;
+}
+function detail() {
+  const p = current;
+  const choices = p.bottles;
+  bottle = chosen(p);
+  const log = data.entries.filter((x) => JSON.parse(x.spec).catalog_id === p.id);
+  $("detail").innerHTML =
+    `<div class="hero">${art(data.items.indexOf(p))}<div><div class="label">${esc(p.country)} · ${esc(p.category)} ${p.tasted ? " · 시음함" : ""}</div><h2>${esc(p.name)}</h2><p class="sub">${esc(p.original)}</p>${p.tags
+      .slice(0, 5)
+      .map((t) => badge(t))
+      .join("")}</div></div>
+ <div class="facts"><div><h3>${data.sample ? "예시 메모" : "내 시음"} · 추천 근거</h3>${p.reasons.map((r) => `<p class="fact">${esc(r.text)}<small>${r.positive ? "선호" : "아쉬움"} · ${esc(r.drink)} · ${esc(r.day)}</small></p>`).join("") || "연결된 추천 근거가 없습니다."}</div><div><h3>제품 설명</h3>${esc(p.description)}${link(p.url, "제품 출처")}</div></div>
+ <div class="subhead"><h3>한 병 가격 비교</h3><button id="newOffer">＋ 견적 입력</button></div>
+ ${
+   bottle
+     ? `<select class="spec" aria-label="출시판" id="spec">${choices.map((b, i) => `<option value="${i}" ${b === bottle ? "selected" : ""}>${esc(label(b))}</option>`).join("")}</select>
+ ${bottle.rows.map(priceRow).join("") || "<p>저장한 견적이 없습니다.</p>"}
+ <p class="hint">가격을 눌러 세부 비용을 확인하세요. 해외 가격은 배송 여부와 비용 확인 후 비교합니다.</p>
+ <section class="watch"><div class="subhead"><h3>${bottle.target ? `목표 ${won(bottle.target)} · ${bottle.triggered ? "알림 완료" : "대기 중"}` : "관심 제품으로 저장"}</h3>
+ <button id="target">${bottle.target ? "목표가 변경" : "목표가 설정"}</button></div>
+ ${bottle.history.length ? `<details><summary>최근 가격 이력 ${bottle.history.length}건</summary>${bottle.history.map((r) => `<div class="history"><b>${won(r.total)}</b>${esc(r.day)} · ${link(r.source, r.seller)}</div>`).join("")}</details>` : ""}</section>`
+     : "<p class='sub'>이 제품은 아직 가격 정보가 없습니다. 출시판과 가격을 입력해 주세요.</p>"
+ }
+ <div class="subhead"><h3>시음 기록</h3><button class="solid" id="taste">＋ 시음 추가</button></div>
+ ${log.map((x) => `<div class="record"><small>${esc(x.day)} · ${esc(label(JSON.parse(x.spec)))}</small><p>좋았던 점 ${esc(x.liked) || "—"} · 아쉬운 점 ${esc(x.disliked) || "—"}</p>${x.previous ? `<small>정정 전 · 선호 ${esc(x.previous.liked) || "—"} / 아쉬움 ${esc(x.previous.disliked) || "—"}</small>` : ""}<button class="text" data-edit="${x.id}">정정</button></div>`).join("") || "<p class='sub'>직접 기록한 향미 평가가 다음 추천에 반영됩니다.</p>"}`;
+  if (bottle) {
+    $("spec").onchange = (e) => {
+      selections.set(p.id, choices[e.target.value].spec);
+      render();
+    };
+    $("target").onclick = watchForm;
+  }
+  $("taste").onclick = () => tasteForm();
+  $("newOffer").onclick = () => offerForm();
+}
+const positions = new Map();
+function changeTab(next, force = "") {
+  positions.set(tab, selected);
+  tab = next;
+  selected = force || positions.get(tab) || selected;
+  $("search").value = "";
+  render();
+}
+document.querySelectorAll("[data-tab]").forEach((x) => (x.onclick = () => changeTab(x.dataset.tab)));
+$("list").onclick = (e) => {
+  const b = e.target.closest("[data-id]");
+  if (b) {
+    selected = b.dataset.id;
+    render();
+  }
+};
+$("detail").addEventListener("click", (e) => {
+  const d = e.target.dataset;
+  if (d.quote !== undefined) offerForm(bottle.rows[d.quote]);
+  if (d.edit) tasteForm(data.entries.find((r) => r.id === Number(d.edit)));
+});
+$("search").oninput = render;
+$("sort").onchange = render;
+$("budget").onchange = () => call();
+$("refresh").onclick = () => call("refresh");
+$("reset").onclick = () => call("reset");
+$("journal").onclick = () => $("journals").click();
+$("offers").onclick = () => $("json").click();
+$("journals").onchange = async (e) => {
+  const files = Array.from(e.target.files);
+  e.target.value = "";
+  if (!files.length) return;
+  if (files.some((f) => f.size > 2e6) || files.reduce((s, f) => s + f.size, 0) > 5e6)
+    return error("각 파일 2MB, 합계 5MB까지 선택하세요.");
+  const payload = [];
+  for (const f of files) {
+    const a = new Uint8Array(await f.arrayBuffer());
+    let s = "";
+    for (let i = 0; i < a.length; i += 16384) s += String.fromCharCode(...a.subarray(i, i + 16384));
+    payload.push({ name: f.name, data: btoa(s) });
+  }
+  if (!(await call("preview", { files: payload }))) return;
+  const v = data.preview;
+  modal(
+    "시음 메모 미리 보기",
+    `<p>${esc(v.summary)}</p>${v.errors.map(esc).join("<br>")}${v.records.map((r, i) => `<div class="record">${esc(r.day)} · ${esc(r.name)}  <select aria-label="제품 연결" data-link="${i}"><option value="">미연결</option>${data.items.map((p) => `<option value="${esc(p.id)}" ${p.id === r.matched ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>`).join("")}<p class="hint">현재 선택을 교체합니다. 이 세션에서만 사용하며 원문은 DB에 저장하지 않습니다.</p><button class="solid" id="apply" ${v.records.length ? "" : "disabled"}>추천에 반영</button>`,
+  );
+  $("apply").onclick = async () => {
+    if (
+      await call("apply", {
+        links: Object.fromEntries(
+          [...document.querySelectorAll("[data-link]")].map((el) => [el.dataset.link, el.value]),
+        ),
+      })
+    ) {
+      closeModal();
+      changeTab("pick");
+    }
+  };
+};
+$("dialog").addEventListener("close", () => {
+  if (data?.preview) call("cancel");
+});
+$("json").onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  if (f.size > 3e6) return error("견적 파일은 3MB까지 지원합니다.");
+  await call("offers", { data: await f.text() });
+};
+$("bell").onclick = () => {
+  modal(
+    "목표가 알림",
+    data.notices
+      .map((n) => {
+        const b = JSON.parse(n.spec);
+        return `<div class="record"><b>${esc(product(b.catalog_id).name)} · ${won(n.total)}</b><p>${esc(label(b))}</p><p>목표 ${won(n.target)} · ${esc(n.seller)}</p><button data-read="${n.id}">확인</button></div>`;
+      })
+      .join("") || "확인할 알림이 없습니다.",
+  );
+  $("modal")
+    .querySelectorAll("[data-read]")
+    .forEach(
+      (x) =>
+        (x.onclick = async () => {
+          if (await call("dismiss", { id: Number(x.dataset.read) })) $("bell").click();
+        }),
+    );
+};
+function form(title, hint, fields, send) {
+  modal(
+    title,
+    `<p class="hint">${esc(hint)}</p><form id="form"><div class="fields">${fields}</div><button class="solid" type="submit">저장하기</button></form>`,
+  );
+  $("form").onsubmit = async (e) => {
+    e.preventDefault();
+    const req = send(Object.fromEntries(new FormData(e.target)));
+    if (await call(req.op, req)) {
+      closeModal();
+      if (req.op === "save") {
+        const b = current?.bottles.find((x) =>
+          Object.keys(JSON.parse(x.spec)).every((k) => x[k] === req.row[k]),
+        );
+        if (b) {
+          selections.set(current.id, b.spec);
+          render();
+        }
+      }
+      if (req.op === "taste") {
+        changeTab("log", JSON.parse(req.spec).catalog_id);
+      }
+    }
+  };
+}
+const input = (name, title, value = "", opts = "") =>
+  `<label>${title}<input name="${name}" value="${esc(value)}" ${opts}></label>`;
+const dropdown = (name, title, choices, value) =>
+  `<label>${title}<select name="${name}">${choices.map((c) => `<option ${c === value ? "selected" : ""}>${c}</option>`).join("")}</select></label>`;
+const number = 'type="number" min="1" required';
+const decimal = 'type="number" min="0" step="0.000001"';
+function specFields(b = {}) {
+  return (
+    input("edition", "출시판", b.edition, "required") +
+    input("ml", "용량 (mL)", b.ml, number) +
+    input(
+      "abv",
+      "도수 (%)",
+      b.abv_tenths ? b.abv_tenths / 10 : "",
+      'type="number" step="0.1" min="0.1" max="100" required',
+    ) +
+    input("bottles", "병 수", b.bottles || 1, number) +
+    input("vintage", "빈티지", b.vintage) +
+    input("batch", "배치", b.batch) +
+    input("cask", "캐스크 번호", b.cask)
+  );
+}
+function specData(d) {
+  return {
+    abv_tenths: Math.round(Number(d.abv) * 10),
+    batch: d.batch.trim(),
+    bottles: Number(d.bottles),
+    cask: d.cask.trim(),
+    catalog_id: current.id,
+    edition: d.edition.trim(),
+    ml: Number(d.ml),
+    vintage: d.vintage.trim(),
+  };
+}
+function offerForm(r = {}) {
+  const yn = ["미확인", "예", "아니요"];
+  const flag = (x) => (x === "예" ? true : x === "아니요" ? false : null);
+  form(
+    "한 병 견적 · " + current.name,
+    "판매처에서 확인한 내용만 입력하세요. 모르는 비용은 비우고, 무료일 때만 0을 적으세요. 부대비용에는 별도 세금과 수수료를 합산합니다.",
+    specFields(bottle) +
+      input("seller", "판매처", r.seller, "required") +
+      input("region", "지점 또는 배송 국가", r.region, "required") +
+      input("url", "상품 출처 (https)", r.url, 'type="url" required') +
+      dropdown("method", "수령 방식", ["픽업", "직배송"], r.method) +
+      dropdown("currency", "통화", ["KRW", "USD", "EUR", "GBP", "JPY"], r.currency) +
+      input("price", "상품가", r.price, decimal + " required") +
+      input("shipping", "배송비 (상품과 같은 통화)", r.shipping, decimal) +
+      input("extras_krw", "부대비용 (원)", r.extras_krw, 'type="number" min="0"') +
+      input(
+        "krw_per_unit",
+        "수동 환율 (비우면 자동)",
+        r.rate_source === "수동" ? r.krw_per_unit : "",
+        decimal,
+      ) +
+      input("observed", "가격 확인일", data.day, 'type="date" required') +
+      input("valid_days", "가격 유효 일수 (0~30)", 7, 'type="number" min="0" max="30" required') +
+      input("note", "비용 출처 · 메모") +
+      dropdown("available", "재고 있음", yn) +
+      dropdown("korea_delivery_or_pickup", "한국 직배송 또는 픽업 가능", yn) +
+      '<label class="wide"><input name="included" type="checkbox"> 부대비용이 이미 포함됨</label><label class="wide"><input name="confirmed" type="checkbox"> 출시판과 제품 규격을 모두 확인함</label>',
+    (d) => ({
+      op: "save",
+      row: {
+        ...specData(d),
+        seller: d.seller,
+        region: d.region,
+        url: d.url,
+        method: d.method,
+        currency: d.currency,
+        price: d.price,
+        shipping: d.shipping || null,
+        extras_krw: d.extras_krw === "" ? null : Number(d.extras_krw),
+        ...(d.krw_per_unit ? { krw_per_unit: d.krw_per_unit } : {}),
+        observed: d.observed,
+        valid_days: Number(d.valid_days),
+        note: d.note,
+        available: flag(d.available),
+        korea_delivery_or_pickup: flag(d.korea_delivery_or_pickup),
+        included: !!d.included,
+        confirmed: !!d.confirmed,
+      },
+    }),
+  );
+}
+function watchForm() {
+  const b = bottle;
+  form(
+    "목표가 설정",
+    label(b) + " · 유효한 총액이 목표가 이하가 되면 한 번 알려 드립니다. 해제는 0원을 입력하세요.",
+    input("target", "목표가 (원)", b.target || data.budget, 'type="number" min="0" required'),
+    (d) => ({ op: "watch", spec: b.spec, target: Number(d.target) }),
+  );
+}
+function tasteForm(r = {}) {
+  const spec = r.spec || bottle?.spec;
+  form(
+    (r.id ? "시음 정정 · " : "시음 기록 · ") + current.name,
+    (spec ? label(JSON.parse(spec)) + " · " : "") +
+      "실제로 마신 경우에만 저장하세요. 향미는 쉼표로 구분합니다. 예) 바닐라, 무화과",
+    (spec ? "" : specFields()) +
+      input("day", "마신 날", r.day || data.day, 'type="date" required') +
+      input("liked", "좋았던 향미", r.liked) +
+      input("disliked", "아쉬운 향미", r.disliked),
+    (d) => ({
+      op: "taste",
+      spec: spec || JSON.stringify(specData(d)),
+      id: r.id,
+      day: d.day,
+      liked: d.liked,
+      disliked: d.disliked,
+    }),
+  );
+}
+call();

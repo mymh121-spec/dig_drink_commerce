@@ -1,6 +1,7 @@
 """One bottle per offer. A missing cost cannot make a price look cheaper."""
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 
@@ -14,8 +15,14 @@ class Bottle:
     edition: str
     ml: int
     abv_tenths: int
+    vintage: str = ""
+    batch: str = ""
+    cask: str = ""
+    bottles: int = 1
 
     def __post_init__(self):
+        if type(self.bottles) is not int or self.bottles < 1:
+            raise ValueError("병 수를 확인하세요.")
         if not self.catalog_id.strip() or not self.edition.strip():
             raise ValueError("제품 ID와 출시판이 필요합니다.")
         if type(self.ml) is not int or self.ml <= 0:
@@ -35,6 +42,19 @@ class Offer:
     extras_krw: int | None
     available: bool | None
     korea_delivery_or_pickup: bool | None
+    url: str = ""
+    observed: date | None = None
+    valid_days: int = 7
+    method: str = "픽업"
+    region: str = ""
+    source: str = "가상"
+    rate_source: str = ""
+    rate_day: date | None = None
+    note: str = ""
+    included: bool = False
+    confirmed: bool = True
+    blocked: str = ""
+    checked_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,20 +65,36 @@ class Result:
     per_100ml: int | None = None
 
 
-def evaluate(target: Bottle, offer: Offer, budget: int) -> Result:
+def evaluate(target: Bottle, offer: Offer, budget: int, today: date | None = None) -> Result:
     """Submit only the foreign subtotal and conversion rate to FCC."""
     if type(budget) is not int or budget <= 0:
         raise ValueError("예산은 원 단위 양의 정수여야 합니다.")
     seller = offer.seller
     if offer.bottle != target:
         return Result(seller, "규격 불일치")
+    if target.bottles != 1:
+        return Result(seller, "묶음 · 비교 제외")
+    if not offer.confirmed or any(
+        any(token in x.strip().lower() for token in ("?", "미상", "미확인", "unknown", "미지정"))
+        for x in (target.edition, target.vintage, target.batch, target.cask)
+    ):
+        return Result(seller, "출시판 확인 필요")
+    if offer.blocked:
+        return Result(seller, offer.blocked)
+    today = today or date.today()
+    if offer.observed and not 0 <= (today - offer.observed).days <= offer.valid_days:
+        return Result(seller, "가격 재확인")
+    if offer.rate_day and not 0 <= (today - offer.rate_day).days <= 7:
+        return Result(seller, "환율 재확인")
     if offer.available is not True:
         return Result(seller, "품절" if offer.available is False else "재고 미확인")
     if offer.korea_delivery_or_pickup is not True:
         return Result(seller, "수령 불가" if offer.korea_delivery_or_pickup is False else "수령 미확인")
     if offer.shipping is None or offer.extras_krw is None or offer.krw_per_unit is None:
         return Result(seller, "비용 미확인")
-    if offer.currency not in {"KRW", "USD"} or (offer.currency == "KRW" and offer.krw_per_unit != 1):
+    if offer.currency not in {"KRW", "USD", "EUR", "GBP", "JPY"} or (
+        offer.currency == "KRW" and offer.krw_per_unit != 1
+    ):
         raise ValueError("지원하는 통화와 원화 환율을 확인하세요.")
     for value in (offer.price, offer.shipping, offer.krw_per_unit):
         if (

@@ -93,7 +93,7 @@ class OfferTests(unittest.TestCase):
             {"extras_krw": -1},
             {"krw_per_unit": Decimal(0)},
             {"currency": "KRW"},
-            {"currency": "EUR"},
+            {"currency": "ZZZ"},
             {"price": Decimal(999999999)},
             {"price": Decimal("0.0000001")},
         ):
