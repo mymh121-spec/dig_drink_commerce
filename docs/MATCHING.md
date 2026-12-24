@@ -22,12 +22,37 @@
 
 [검사 화면](matching.png)에서는 700mL 기본판을 선택했다. 화면의 판매처명과 가격은 테스트용이다.
 
+## 바코드와 병입판
+
+바코드로 등록된 후보를 찾고 라벨의 규격으로 병입판을 구분한다. 가령 같은 번호인 두 배치에 각각 91,000원과 65,000원을 넣어도 첫 배치에 표시되는 최저 총액은 91,000원이다. 사용자가 배치를 입력하지 않으면 해당 배치의 견적을 자동으로 채우지 않는다.
+
+- [GS1의 검증 숫자와 저장 형식](https://ref.gs1.org/standards/genspecs/gscn/2024/GSCN-24-181-ID-Standard.pdf#page=25)에 맞춰 검증한 뒤 왼쪽에 0을 채운 14자리 문자열로 비교한다. 공백과 하이픈은 무시한다. 0으로만 된 값은 거절한다. 숫자가 유효해도 등록된 상품인지는 별도로 확인한다.
+- [GS1 포장 표시 기준](https://www.gs1.org/docs/barcodes/GS1_General_Specifications.pdf#page=48)을 참고해 맨 앞자리가 0이 아닌 14자리 번호는 이 앱에서 조회만 허용한다. 첫 자리를 지워 한 병의 번호를 추정하지 않는다.
+- 견적은 `gtin`, `gtin8`, `gtin12`, `gtin13`, `gtin14`, `ean`, `upc`, `barcode` 문자열을 읽는다. 다른 번호가 동시에 나오거나 규격이 맞지 않으면 해당 행을 제외한다. 등록된 Whiskybase ID가 있는 제품은 `whiskybase_id`에 `"WB273418"`이나 `"273418"`처럼 적을 수 있다.
+- 공개 페이지의 본상품과 그 가격에 연결된 항목을 확인한다. 페이지의 추천 제품 번호나 판매처 내부 SKU는 연결 근거로 쓰지 않는다. 아래 상품의 공개 번호가 달라지면 자동 갱신을 보류한다.
+- 연결을 직접 추가할 때는 생산자, 병 수, 용량을 대조한다. 직접 해제한 번호가 그 규격에 연결된 마지막 근거였다면 그 번호로 저장한 견적을 현재 비교에서 제외한다. 과거의 관측 이력은 보존한다.
+
+2026-12-25에 등록 페이지 37개 중 국내 9개와 해외 26개를 읽었다. 아래 9개에서 본상품 번호를 확인했다. Whiskybase Shop의 글렌카담 #800060과 링크우드 #805406은 HTTP 404로 가격을 확인하지 못했다. 조회 실패는 품절과 구분한다.
+
+| 판매처 | 병입판 | 판매처 표기 | 용도 |
+|---|---|---|---|
+| Whiskysite.nl | [글렌피딕 12년](https://www.whiskysite.nl/en/glenfiddich-12-years-old.html) | `5010327000176` | 한 병 후보 |
+| Whiskysite.nl | [레드브레스트 루스타우](https://www.whiskysite.nl/en/redbreast-lustau-070-ltr-46.html) | `5011007015787` | 한 병 후보 |
+| La Maison du Whisky | [킬호만 2016 #16/182](https://www.whisky.fr/kilchoman-10-ans-2016-caroni-rum-cask.html) | `5060210709570` | 한 병 후보 |
+| La Maison du Whisky | [펜데린 2015 #S125](https://www.whisky.fr/penderyn-11-ans-2015-oloroso-sherry-cask.html) | `5011594004041` | 한 병 후보 |
+| La Maison du Whisky | [글렌파클라스 2014 #1962](https://www.whisky.fr/glenfarclas-11-ans-2014-the-family-cask-1962-214.html) | `5018066250227` | 한 병 후보 |
+| Whiskyzone | [핀라간 10년 독일 한정판](https://www.whiskyzone.de/finlaggan-10-jahre-ex-bourbon-single-cask-release-for-germany-2026) | `5024720321806` | 한 병 후보 |
+| Whisky-Online Shop | [글렌드로낙 1992 #220](https://www.whisky-online.com/products/glendronach-1992-2018-26-year-old-single-cask-220-whisky-online-exclusive) | `5060399688567` | 한 병 후보 |
+| Whisky-Online Shop | [휘슬피그 10년 #102222](https://www.whisky-online.com/products/whistlepig-rye-whiskey-single-barrel-102222-whisky-online-exclusive) | `851460002307` | 한 병 후보 |
+| Whisky-Online Shop | [휘슬피그 10년 #102130](https://www.whisky-online.com/products/whistlepig-rye-whiskey-single-barrel-102130-whisky-online-exclusive) | `10851460002205` | 포장 단위 확인 필요 |
+
 ## 검증 도구
 
 앱 설치 후 아래 명령으로 실행한다. [RapidFuzz 3.14.5](https://pypi.org/project/RapidFuzz/3.14.5/)와 [Hypothesis 6.168.5](https://pypi.org/project/hypothesis/6.168.5/)는 검사 전용이다. 각각 MIT와 MPL-2.0으로 배포된다. 설치 후 검사는 로컬에서 실행되며 시음 파일이나 사용자의 SQLite를 열지 않는다.
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -p test_matching.py -v
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -p test_barcodes.py -v
 uv pip install --python .venv/Scripts/python.exe --target .build/match-qa --cache-dir .build/uv-cache --only-binary :all: "hypothesis==6.168.5" "rapidfuzz==3.14.5"
 $env:PYTHONPATH = (Resolve-Path -LiteralPath .build/match-qa).Path
 .\.venv\Scripts\python.exe -X utf8 tools/check_matching.py

@@ -58,6 +58,7 @@ class Offer:
     blocked: str = ""
     checked_at: str = ""
     tax: dict | None = None
+    gtin: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,8 @@ def _blocked(target: Bottle, offer: Offer, budget: int, today: date) -> Result |
         return Result(seller, "규격 불일치")
     if target.bottles != 1:
         return Result(seller, "묶음 · 비교 제외")
+    if not offer.blocked and len(offer.gtin) == 14 and not offer.gtin.startswith("0"):
+        return Result(seller, "포장 단위 확인 필요")
     if offer.source == "해외 공개 페이지":
         if offer.blocked:
             return Result(seller, offer.blocked)

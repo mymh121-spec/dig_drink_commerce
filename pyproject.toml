@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "dig-drink-commerce"
-version = "0.11.0"
+version = "0.12.0"
 description = "Local tasting recommendations with comparable one-bottle quotes"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,6 +12,9 @@ dependencies = [
     "ddc-drink-core==0.1.0+ec18ea113522",
     "ddc-fcc-pricing==0.1.0+36f9dbd4b7a6",
 ]
+
+[project.optional-dependencies]
+scan = ["zxing-cpp>=3.0,<4", "Pillow>=11,<14"]
 
 [project.scripts]
 drink-compare = "dig_drink_commerce.__main__:main"

@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from ..comparison import Bottle, Offer
-from . import customs, market, rates
+from . import barcodes, customs, market, rates
 from .drink import catalog, match_names
 from .releases import BOTTLES, RELEASES
 
@@ -60,7 +60,7 @@ def _resolve(rows):
     return resolved
 
 
-def _parse(row, resolved):
+def _parse(row, resolved, index):
     if not isinstance(row, dict):
         raise TypeError("객체")
 
@@ -98,24 +98,32 @@ def _parse(row, resolved):
         except ValueError:
             raise ValueError(name) from None
 
+    gtin = barcodes.from_fields(row)
     if "product_name" in row:
         if not resolved or row.get("catalog_id", resolved) != resolved:
             raise ValueError("product_name")
         pid = resolved
-    else:
+    elif "catalog_id" in row or not gtin:
         pid = string("catalog_id")
+    else:
+        pid = None
+    fields = {
+        "edition": string("edition"),
+        "ml": integer("ml", 100000),
+        "abv_tenths": integer("abv_tenths", 1000),
+        "vintage": string("vintage", ""),
+        "batch": string("batch", ""),
+        "cask": string("cask", ""),
+        "bottles": integer("bottles", 100, 1),
+    }
+    bottle = index.resolve(gtin, fields, pid) if gtin else Bottle(pid, **fields)
+    pid = bottle.catalog_id
     if pid not in catalog():
         raise ValueError("catalog_id")
-    bottle = Bottle(
-        pid,
-        string("edition"),
-        integer("ml", 100000),
-        integer("abv_tenths", 1000),
-        string("vintage", ""),
-        string("batch", ""),
-        string("cask", ""),
-        integer("bottles", 100, 1),
-    )
+    if "whiskybase_id" in row:
+        wb = string("whiskybase_id").upper().removeprefix("WB")
+        if not wb or pid not in RELEASES or RELEASES[pid].wbid != wb:
+            raise ValueError("Whiskybase ID 불일치 또는 미등록")
     if pid in RELEASES and bottle != RELEASES[pid].bottle:
         raise ValueError("등록된 한정판의 출시판·빈티지·캐스크·용량·도수와 일치해야 합니다.")
     method = string("method")
@@ -195,18 +203,19 @@ def _parse(row, resolved):
         bool(included),
         flag("confirmed", False) is True,
         checked_at=timestamp,
+        gtin=gtin,
     ), job
 
 
-def parse_row(row):
-    offer, job = _parse(row, _resolve([row]).get(0))
+def parse_row(row, index=None):
+    offer, job = _parse(row, _resolve([row]).get(0), index or market.barcode_index())
     if job is not None:
         result = customs.calculate([job])[0]
         return replace(offer, tax=customs.breakdown(job, result))
     return offer
 
 
-def parse_offers(raw):
+def parse_offers(raw, index=None):
     try:
         data = json.loads(raw, parse_float=Decimal)
     except (ValueError, UnicodeError, RecursionError):
@@ -214,10 +223,11 @@ def parse_offers(raw):
     if not isinstance(data, list) or len(data) > 2000:
         return [], ["견적은 2,000행 이내의 JSON 배열로 입력하세요."]
     resolved = _resolve(data)
+    index = index or market.barcode_index()
     offers, errors, jobs = {}, {}, {}
     for i, row in enumerate(data):
         try:
-            offer, job = _parse(row, resolved.get(i))
+            offer, job = _parse(row, resolved.get(i), index)
             offers[i] = offer
             if job is not None:
                 jobs[i] = job

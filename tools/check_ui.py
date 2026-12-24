@@ -5,6 +5,8 @@ import threading
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
+from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -358,6 +360,62 @@ def check_minima(page, origin):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def check_barcodes(page, origin):
+    page.set_viewport_size({"width": 1366, "height": 960})
+    page.goto(origin)
+    page.locator("#barcode").click()
+    field = page.locator("#gtin")
+    hits = page.locator("[data-hit]")
+
+    def lookup(code):
+        field.fill(code)
+        field.press("Enter")
+
+    lookup("5010327000177")
+    expect(page.locator("#error")).to_contain_text("검증 숫자")
+    lookup("10851460002205")
+    expect(hits).to_be_disabled()
+    expect(page.locator("#barcodeResults")).to_contain_text("포장 단위")
+    if find_spec("zxingcpp") and find_spec("PIL"):
+        import zxingcpp as zx
+        from PIL import Image
+
+        code = zx.create_barcode("5060210709570", zx.BarcodeFormat.EAN13)
+        png = BytesIO()
+        Image.fromarray(zx.write_barcode_to_image(code, scale=4)).save(png, format="PNG")
+        page.locator("#barcodePhoto").set_input_files(
+            {"name": "label.png", "mimeType": "image/png", "buffer": png.getvalue()}
+        )
+    else:
+        lookup("5060210709570")
+    expect(field).to_have_value("05060210709570")
+    expect(hits).to_contain_text("16/182")
+    page.locator("#dialog").screenshot(path=".build/gtin.png")
+    hits.click()
+    expect(page.locator(".item.selected")).to_have_attribute("data-id", "kilchoman-lmdw-16-182")
+    expect(page.locator("#detail")).to_contain_text("05060210709570")
+    page.locator("#barcode").click()
+    lookup("96385074")
+    expect(page.locator("#barcodeResults")).to_contain_text("미등록")
+    page.locator("#close").click()
+    page.locator("#manageCodes").click()
+    expect(page.locator("#linkGtin")).to_be_disabled()
+    page.locator("#verifyGtin").check()
+    page.locator("#linkGtin").click()
+    expect(page.locator("#detail")).to_contain_text("00000096385074 · 내 연결")
+    page.set_viewport_size({"width": 390, "height": 850})
+    page.locator("#barcode").click()
+    lookup("96385074")
+    expect(hits).to_contain_text("내 연결")
+    assert page.locator("#dialog").evaluate("el => el.scrollWidth <= el.clientWidth")
+    hits.click()
+    page.locator("#manageCodes").click()
+    page.once("dialog", lambda prompt: prompt.accept())
+    page.locator("[data-unlink]").click()
+    expect(page.locator("#updates")).to_contain_text("해제")
+    expect(page.locator("#detail")).not_to_contain_text("내 연결")
+
+
 if __name__ == "__main__":
     store = Store()
     with make_server(Session(store)) as server, sync_playwright() as playwright:
@@ -373,6 +431,7 @@ if __name__ == "__main__":
                 threading.Thread(target=other.serve_forever, daemon=True).start()
                 try:
                     check_minima(page, f"http://127.0.0.1:{other.server_port}")
+                    check_barcodes(page, f"http://127.0.0.1:{other.server_port}")
                 finally:
                     other.shutdown()
             browser.close()

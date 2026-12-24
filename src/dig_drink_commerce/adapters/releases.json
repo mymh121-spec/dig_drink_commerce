@@ -150,6 +150,7 @@
   },
   {
     "id": "whistlepig-rye-102222",
+    "gtin": "851460002307",
     "seller": "Whisky-Online Shop",
     "url": "https://www.whisky-online.com/products/whistlepig-rye-whiskey-single-barrel-102222-whisky-online-exclusive",
     "title": "WhistlePig Rye Whiskey 10 Year Old Barrel Pick 102222 Whisky-Online Exclusive",
@@ -172,6 +173,7 @@
   },
   {
     "id": "whistlepig-rye-102130",
+    "gtin": "10851460002205",
     "seller": "Whisky-Online Shop",
     "url": "https://www.whisky-online.com/products/whistlepig-rye-whiskey-single-barrel-102130-whisky-online-exclusive",
     "title": "WhistlePig Rye Whiskey 10 Year Old Barrel Pick 102130 Whisky-Online Exclusive",
@@ -195,6 +197,7 @@
   },
   {
     "id": "glendronach-1992-220",
+    "gtin": "5060399688567",
     "seller": "Whisky-Online Shop",
     "url": "https://www.whisky-online.com/products/glendronach-1992-2018-26-year-old-single-cask-220-whisky-online-exclusive",
     "title": "Glendronach 1992-2018 | 26 Year Old Single Cask 220 Whisky-Online Exclusive",
@@ -300,6 +303,7 @@
   },
   {
     "id": "kilchoman-lmdw-16-182",
+    "gtin": "5060210709570",
     "seller": "La Maison du Whisky",
     "url": "https://www.whisky.fr/kilchoman-10-ans-2016-caroni-rum-cask.html",
     "title": "KILCHOMAN 10 ans 2016 Caroni Rum Cask",
@@ -322,6 +326,7 @@
   },
   {
     "id": "penderyn-lmdw-s125",
+    "gtin": "5011594004041",
     "seller": "La Maison du Whisky",
     "url": "https://www.whisky.fr/penderyn-11-ans-2015-oloroso-sherry-cask.html",
     "title": "PENDERYN 11 ans 2015 Oloroso Sherry Cask",
@@ -344,6 +349,7 @@
   },
   {
     "id": "glenfarclas-lmdw-1962",
+    "gtin": "5018066250227",
     "seller": "La Maison du Whisky",
     "url": "https://www.whisky.fr/glenfarclas-11-ans-2014-the-family-cask-1962-214.html",
     "title": "GLENFARCLAS 11 ans 2014 Sherry Cask Itinéraires",
@@ -492,6 +498,7 @@
   },
   {
     "id": "finlaggan-10-de-2026",
+    "gtin": "5024720321806",
     "seller": "Whiskyzone",
     "url": "https://www.whiskyzone.de/finlaggan-10-jahre-ex-bourbon-single-cask-release-for-germany-2026",
     "title": "Finlaggan 10 Jahre Ex-Bourbon Single Cask Release for Germany 2026 52.5% 0,7l",

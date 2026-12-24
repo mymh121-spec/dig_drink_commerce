@@ -96,6 +96,17 @@ def listing(seller):
 
 
 class WorldTests(unittest.TestCase):
+    def test_listing_gtin_does_not_leak_from_widgets(self):
+        r = listing(world.DE)
+        page = fixture(r) + '<aside data-gtin="5010327000176"></aside>'
+        self.assertFalse(read(r, page).gtin)
+        meta = '<meta itemprop="gtin13" content="{}">'
+        self.assertEqual(read(r, page + meta.format(r.gtin)).gtin, "0" + r.gtin)
+        with self.assertRaisesRegex(ValueError, "다른 바코드"):
+            read(r, page + meta.format("5010327000176"))
+        with self.assertRaisesRegex(ValueError, "서로 다른"):
+            read(r, page + meta.format(r.gtin) + meta.format("5010327000176"))
+
     def setUp(self):
         self.store = Store()
         self.addCleanup(self.store.close)

@@ -7,7 +7,7 @@ from dataclasses import asdict, replace
 from datetime import date, datetime
 
 from . import engine
-from .adapters import market, rates
+from .adapters import barcodes, market, rates
 from .adapters.drink import Journal, catalog, example
 from .adapters.offers import parse_offers, parse_row
 from .adapters.releases import COUNTRIES, RELEASES
@@ -101,10 +101,21 @@ class Session:
         self.journal = Journal().load(files)
         self.sample = False
 
-    def quotes(self):
+    def barcode_index(self):
+        return market.barcode_index(self.store.offers(), self.store.barcode_links())
+
+    def quotes(self, index=None):
         saved = self.store.offers()
         prices, failed = self.store.rates()
-        current = list(_current_quotes([*saved, *self.imported]))
+        index = index or market.barcode_index(saved, self.store.barcode_links())
+        current = []
+        for row in _current_quotes([*saved, *self.imported]):
+            if row.gtin and not row.blocked:
+                if not row.gtin.startswith("0"):
+                    row = replace(row, blocked="포장 단위 확인 필요")
+                elif row.bottle not in index.by_code.get(row.gtin, {}):
+                    row = replace(row, blocked="바코드 연결 재확인")
+            current.append(row)
         urls = {(row.bottle, row.url) for row in current if row.source != "가상"}
         refs = [r for r in market.reference_pairs() if (r.bottle, r.url) not in urls]
         return [rates.apply_rate(row, prices, failed) for row in [*current, *refs]]
@@ -174,14 +185,14 @@ class Session:
             self.preview = None
             self.sample = not bool(self.store.entries())
         elif op == "offers":
-            incoming, self.errors = parse_offers(request["data"])
+            incoming, self.errors = parse_offers(request["data"], self.barcode_index())
             if incoming or not self.errors:
                 self.imported = incoming
                 self.message = f"견적 {len(self.imported)}건 반영 · 유효 가격 이력은 이 PC에 보관합니다."
             else:
                 self.message = "가져온 행이 없어 이전 견적을 유지합니다."
         elif op == "save":
-            row = parse_row(request["row"])
+            row = parse_row(request["row"], self.barcode_index())
             if row.source == "가상":
                 raise ValueError("가상 자료는 직접 저장할 수 없습니다.")
             self.store.save([row])
@@ -193,12 +204,43 @@ class Session:
             self.update_rates()
         elif op == "dismiss":
             self.store.dismiss(int(request["id"]))
-        elif op in ("watch", "taste"):
+        elif op in ("watch", "taste", "link_gtin", "unlink_gtin"):
             spec = request["spec"]
             bottle = Bottle(**json.loads(spec))
             if bottle.catalog_id not in catalog() or spec != key(bottle):
                 raise ValueError("제품 규격을 다시 선택하세요.")
-            if op == "watch":
+            if op in ("link_gtin", "unlink_gtin"):
+                gtin = barcodes.normalize(request["gtin"])
+                link = op == "link_gtin"
+                if link:
+                    index = self.barcode_index()
+                    candidates = index.by_code.get(gtin, {})
+                    if not gtin.startswith("0") or bottle.bottles != 1:
+                        raise ValueError("포장 단위 코드는 한 병에 연결할 수 없습니다.")
+                    if any(b.ml != bottle.ml or b.bottles != bottle.bottles for b in candidates):
+                        raise ValueError("기존 바코드와 용량 또는 병 수가 다릅니다.")
+                    products = catalog()
+                    if any(
+                        products[b.catalog_id].producer != products[bottle.catalog_id].producer
+                        for b in candidates
+                    ):
+                        raise ValueError("다른 생산자의 제품에 등록된 바코드입니다.")
+                    if bottle in candidates:
+                        raise ValueError("이미 이 규격에 연결된 바코드입니다.")
+                    if request.get("confirmed") is not True:
+                        raise ValueError("라벨과 선택한 병의 규격을 확인하세요.")
+                    supported = set(market.storefronts()) | {
+                        o.bottle
+                        for o in self.quotes(index)
+                        if o.source == "직접 입력" and o.confirmed and not o.blocked
+                    }
+                    if bottle not in supported:
+                        raise ValueError("등록된 상품이나 규격을 확인한 견적을 먼저 선택하세요.")
+                self.store.set_barcode(bottle, gtin, link)
+                self.message = (
+                    "이 PC에 바코드 연결을 저장했습니다." if link else "이 PC의 바코드 연결을 해제했습니다."
+                )
+            elif op == "watch":
                 self.store.watch(bottle, request["target"])
                 self.message = "목표가 저장" if request["target"] else "관심 해제"
             else:
@@ -214,7 +256,8 @@ class Session:
     def view(self, budget):
         if type(budget) is not int or not 1 <= budget <= 10**10:
             raise ValueError("예산은 원 단위 양의 정수로 입력하세요.")
-        quotes = self.quotes()
+        index = self.barcode_index()
+        quotes = self.quotes(index)
         results = batch(quotes, budget)
         grouped = group_quotes(quotes)
         self.store.observe(quotes, results=results)
@@ -244,7 +287,7 @@ class Session:
         ]
         links = market.storefronts()
         fx, failed = self.store.rates()
-        specs = list(dict.fromkeys([*links, *(q.bottle for q in quotes), *saved_specs]))
+        specs = list(dict.fromkeys([*links, *(q.bottle for q in quotes), *saved_specs, *index.by_bottle]))
         by_product = {}
         for spec in specs:
             by_product.setdefault(spec.catalog_id, []).append(spec)
@@ -262,6 +305,15 @@ class Session:
                         **asdict(b),
                         spec=key(b),
                         stores=links.get(b, {}),
+                        barcodes=index.by_bottle.get(b, {}),
+                        can_link=b.bottles == 1
+                        and (
+                            b in links
+                            or any(
+                                r["confirmed"] and not r["blocked"] and r["source"] == "직접 입력"
+                                for r in rows
+                            )
+                        ),
                         rows=rows,
                         **self.store.tracking(key(b)),
                     )
@@ -272,6 +324,7 @@ class Session:
                     "release": special,
                     "name": product.korean_name,
                     "original": product.name,
+                    "producer": product.producer,
                     # The upstream tasting evidence also describes a separate 750 mL release.
                     "description": "생산자는 솔송주 13도의 특징으로 솔향을 꼽는다."
                     if pid == "solsongju-13"

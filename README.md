@@ -1,6 +1,6 @@
 # 한 병 · dig_drink_commerce
 
-**v0.11.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 같은 출시판 한 병의 국내 픽업·택배와 해외 직배송·배송대행 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
+**v0.12.0** &nbsp; 시음 기록에서 다음에 마셔 볼 술을 고르고, 바코드나 제품명으로 같은 출시판 한 병을 찾아 국내 픽업·택배와 해외 직배송·배송대행 예상 비용을 비교하는 로컬 앱이다. 기본 기능에는 계정이나 LLM 키가 필요 없다.
 
 [개발 내역과 검증 기준](docs/DEVELOPMENT_PLAN.md) · [시음 메모 예제](examples/tasting.md) · [견적 예제](examples/offers.json) · [연결한 원본 커밋](sources.lock.json)
 
@@ -13,11 +13,30 @@ Windows에서 Git, Python 3.10 이상, uv 0.12.x를 준비한 뒤 **`Start.cmd`*
 ```powershell
 git clone https://github.com/mymh121-spec/dig_drink_commerce.git
 cd dig_drink_commerce
-python.exe -X utf8 tools/bootstrap.py --fetch
+python.exe -X utf8 tools/bootstrap.py --fetch --try-scan
 .\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --ui
 ```
 
 코드를 수정했거나 다른 버전에서 업데이트했으면 설치 명령을 다시 실행한다. 지정한 Git 객체가 형제 저장소 또는 `.sources/`에 있으면 `--fetch` 없이도 설치된다. macOS와 Linux에서는 설치에 `python3 tools/bootstrap.py --fetch`, 실행에 `.venv/bin/python -m dig_drink_commerce --ui`를 사용한다. 검증 환경은 Windows와 Python 3.10.8, uv 0.12.13, Chrome이다.
+
+## 바코드로 찾기
+
+1. **바코드 찾기**를 열고 번호를 입력하거나 **사진 읽기**를 누른다. `5010327000176`은 글렌피딕 12년 700mL, `5060210709570`은 킬호만 2016 카로니 럼 캐스크 #16/182다.
+2. 라벨에서 용량·도수·빈티지·배치·캐스크를 확인하고 맞는 후보를 선택한다. 여러 병입판이 같은 번호를 써도 각 규격의 가격과 목표가는 분리된다.
+3. 미등록 번호는 창을 닫고 해당 제품의 규격을 선택한 뒤 **이 병의 바코드 관리**에서 연결한다. 등록 판매처가 없는 규격은 먼저 바코드 칸을 비우고 확인한 견적을 저장한다. 개인 연결은 이 PC에만 남는다.
+
+![사진에서 킬호만 캐스크 후보를 찾은 화면](docs/gtin.png)
+
+번호는 8·12·13·14자리를 지원한다. 사진은 EAN-8, EAN-13, UPC-A 중 하나를 담은 JPG·PNG·WebP 파일을 선택한다. 5MB 및 2천만 화소 이내에서 처리한다. 사진은 로컬 앱의 메모리에서 읽고 저장하거나 외부로 전송하지 않는다. 실시간 카메라와 세계 상품 DB 조회는 지원하지 않는다.
+
+`Start.cmd`는 처음 설치하거나 버전을 변경할 때 [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp/blob/master/wrappers/python/README.md)와 Pillow의 설치를 시도한다. 설치가 어려운 환경에서도 번호를 입력할 수 있다. 사진 기능 설치를 다시 시도하려면 앱을 닫고 `python.exe -X utf8 tools/bootstrap.py --try-scan`을 실행한다.
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --gtin 5010327000176
+.\.venv\Scripts\python.exe -X utf8 -m dig_drink_commerce --gtin 5060210709570 --offers examples/barcode-offers.json
+```
+
+[등록 번호와 매칭 기준](docs/MATCHING.md#바코드와-병입판)에서 가격을 보류하는 조건을 확인할 수 있다. CLI에서 이 PC의 개인 연결까지 검색하려면 `--db`로 해당 SQLite 파일을 지정한다.
 
 ## Rust 엔진
 
@@ -187,6 +206,7 @@ $env:DDC_ENGINE = "rust"
 - Markdown은 `## 2026년 1월 3일 · 제품명` 다음 줄에 시음 본문을 쓴다. TXT는 파일 이름을 제품명으로 사용한다. `제품명_260103_183000.txt`처럼 날짜를 넣을 수 있다. `notes.txt`는 첫 줄을 제품명으로 읽는다. UTF-8, UTF-16 BOM, CP949를 지원한다.
 - 견적은 [예제](examples/offers.json)와 같은 UTF-8 JSON 배열로 작성한다. `sample: true`인 가상 자료는 이력과 알림에서 제외한다. 예제는 고정 날짜를 사용하므로 유효기간 이후에는 참고용으로만 표시된다. 실제 견적은 날짜와 출처를 직접 확인한 후 `sample`을 뺀다.
 - `catalog_id` 또는 `product_name`으로 제품을 지정한다. [한글·영문 상품명 예제](examples/matched-offers.json)를 가져오면 글렌피딕 12년 한 병에 세 가상 매장의 가격이 붙는다. 등록된 별칭만 인식하며 두 필드가 모두 있으면 같은 제품을 가리켜야 한다. 이름 끝의 `700mL`, `70cL`, `0.7L`, `0,7L`는 `ml`과 대조한다. 등록된 상품 주소가 다른 규격을 가리키면 해당 행만 거절한다.
+- [바코드 견적 예제](examples/barcode-offers.json)처럼 `gtin` 문자열과 규격으로 후보가 하나로 좁혀지면 이름과 ID를 생략할 수 있다. 직접 적은 이름·ID·`whiskybase_id`는 모두 일치해야 한다. 바코드가 없는 기존 견적도 그대로 읽는다.
 - `edition`, `ml`, `abv_tenths`, `bottles`를 확인한다. 46%는 460이다. 해당 시 `vintage`, `batch`, `cask`를 추가한다. `confirmed`는 규격을 확인한 경우에만 true로 설정한다. 묶음이나 출시판 미상은 보류한다.
 - `price`와 `shipping`은 같은 통화, `extras_krw`는 원화 정수다. 부대비용이 이미 포함됐다면 `included`를 true로 설정한다. `available`과 `korea_delivery_or_pickup` 모두 true일 때만 금액을 비교한다. `observed`는 확인일, `checked_at`은 선택 사항인 시간대 포함 ISO 시각이다. `valid_days`는 0~30일이며 기본 7일이다.
 - 입력 오류가 있는 행은 번호와 필드명을 표시한다. 유효한 행은 계속 비교한다. 직접 입력한 지점별 견적은 저장하고, 파일 견적은 해당 세션에 반영한다. 유효한 실제 가격 관측 내역과 목표가 도달 기록은 로컬 DB에 남는다.

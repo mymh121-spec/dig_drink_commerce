@@ -8,7 +8,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .adapters import customs, freellmapi
+from .adapters import barcodes, customs, freellmapi
 from .storage import encode
 
 STATIC = Path(__file__).with_name("web")
@@ -65,6 +65,13 @@ def make_server(session, port=0):
                 data = json.loads(self.rfile.read(size))
                 if data["op"] in ("llm_check", "llm_search"):
                     return self.send_data(encode(freellmapi.handle(data)))
+                if data["op"] == "barcode":
+                    code = (
+                        barcodes.read_photo(data["image"])
+                        if "image" in data
+                        else barcodes.normalize(data["gtin"])
+                    )
+                    return self.send_data(encode({"gtin": code}))
                 if data["op"] == "customs":
                     return self.send_data(encode(customs.fetch_rates()))
                 if data["op"] == "tax":

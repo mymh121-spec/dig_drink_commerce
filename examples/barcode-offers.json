@@ -1,0 +1,26 @@
+[
+  {
+    "gtin": "5060210709570",
+    "edition": "LMDW Caroni Rum Cask",
+    "vintage": "2016",
+    "cask": "16/182",
+    "ml": 700,
+    "abv_tenths": 549,
+    "bottles": 1,
+    "seller": "예시 매장",
+    "method": "픽업",
+    "region": "가상 지점",
+    "url": "https://example.org/gtin-demo",
+    "currency": "KRW",
+    "price": 390000,
+    "shipping": 0,
+    "extras_krw": 0,
+    "available": true,
+    "korea_delivery_or_pickup": true,
+    "confirmed": true,
+    "observed": "2026-12-25",
+    "valid_days": 7,
+    "note": "바코드로 병입판을 찾는 가상 견적입니다.",
+    "sample": true
+  }
+]

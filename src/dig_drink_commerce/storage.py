@@ -68,6 +68,8 @@ class Store:
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS offers(identity TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS rates(code TEXT PRIMARY KEY, data TEXT NOT NULL, failed INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS barcode_links(
+          spec TEXT NOT NULL,gtin TEXT NOT NULL,PRIMARY KEY(spec,gtin));
         CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,spec TEXT NOT NULL,
           seller TEXT NOT NULL,total INTEGER NOT NULL,day TEXT NOT NULL,source TEXT NOT NULL,
           UNIQUE(spec,seller,total,day,source));
@@ -89,6 +91,21 @@ class Store:
 
     def offers(self):
         return [unpack(row[0]) for row in self.db.execute("SELECT data FROM offers ORDER BY rowid")]
+
+    def barcode_links(self):
+        return [
+            (Bottle(**json.loads(spec)), gtin)
+            for spec, gtin in self.db.execute("SELECT spec,gtin FROM barcode_links ORDER BY rowid")
+        ]
+
+    def set_barcode(self, bottle, gtin, linked):
+        sql = (
+            "INSERT OR IGNORE INTO barcode_links (spec,gtin) VALUES (?,?)"
+            if linked
+            else "DELETE FROM barcode_links WHERE spec=? AND gtin=?"
+        )
+        with self.db:
+            self.db.execute(sql, (key(bottle), gtin))
 
     def set_rates(self, rates):
         with self.db:

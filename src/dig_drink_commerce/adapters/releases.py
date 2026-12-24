@@ -9,7 +9,7 @@ from pathlib import Path
 from ddc_drink_core.catalog import Product
 
 from ..comparison import Bottle, Offer
-from . import world
+from . import barcodes, world
 
 # Standard releases shared by the Korean shops and the international listings.
 BOTTLES = [
@@ -56,6 +56,7 @@ class Release:
     wbid: str
     description: str
     flavors: list[str]
+    gtin: str = ""
 
     @property
     def bottle(self):
@@ -192,6 +193,19 @@ def _shopify(r, products, lines, today):
     return "GBP", price, stock, "영국 표시가 · 한국 배송지 선택 후 현지 세금과 국제 운임을 확인하세요."
 
 
+def _code(release, html, page):
+    if release.seller == world.DE:
+        # Whiskyzone's review widgets include many unrelated data-gtin values.
+        values = re.findall(r'<meta\s+itemprop="gtin13"\s+content="([^"]+)"', html)
+        return barcodes.from_fields(*({"gtin13": v} for v in values))
+    if release.seller in (world.IT, WB):
+        return ""
+    # Both retail readers already require a single matching product and a single offer.
+    (product,) = page.products
+    offers = product["offers"]
+    return barcodes.from_fields(product, offers[0] if isinstance(offers, list) else offers)
+
+
 def read(release, html, page, today):
     if release.seller in world.MARKETS:
         country, currency, method, note = world.MARKETS[release.seller]
@@ -214,6 +228,7 @@ def read(release, html, page, today):
             "해외 공개 페이지",
             note=note,
             confirmed=False,
+            gtin=_code(release, html, page),
         )
     lines = page.lines[page.heading : page.heading + 130] if page.heading is not None else []
     if len(lines) < 4 or lines[0] != release.title:
@@ -241,4 +256,5 @@ def read(release, html, page, today):
         "해외 공개 페이지",
         note=note,
         confirmed=False,
+        gtin=_code(release, html, page),
     )

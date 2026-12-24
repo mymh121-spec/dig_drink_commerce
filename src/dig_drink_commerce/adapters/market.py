@@ -18,7 +18,7 @@ from urllib.response import addinfourl
 
 from .. import engine
 from ..comparison import Offer
-from . import korean, releases
+from . import barcodes, korean, releases
 from .releases import BOTTLES
 
 DOMESTIC = [
@@ -146,9 +146,10 @@ class Page(HTMLParser):
 def read_daily(index, html, today):
     page = Page()
     page.feed(html)
-    item = next((p for p in page.products if p.get("name") == NAMES[index]), None)
-    if not item:
+    items = [p for p in page.products if p.get("name") == NAMES[index]]
+    if len(items) != 1:
         raise ValueError("상품 없음 또는 제품명 변경")
+    item = items[0]
     lines = page.lines
     info = item["offers"]
     pos = lines.index("판매처")
@@ -190,6 +191,7 @@ def read_daily(index, html, today):
         "원화",
         note="선택 지점 표시가 · 추가 할인 미적용, 수령 전 재확인",
         included=True,
+        gtin=barcodes.from_fields(item, info),
     )
 
 
@@ -286,6 +288,34 @@ LISTINGS = {
 }
 
 
+def reviewed_codes():
+    """Only codes read from the specific, already identified listing. No SKU guesses."""
+    for release in releases.RELEASES.values():
+        if release.gtin:
+            yield release.bottle, release.gtin, release.url
+    codes = {"redbreast-lustau": "5011007015787", "glenfiddich-12": "5010327000176"}
+    for bottle, _, url in LISTINGS[WHISKYSITE]:
+        if bottle.catalog_id in codes:
+            yield bottle, codes[bottle.catalog_id], url
+
+
+def barcode_index(offers=(), local=()):
+    index = barcodes.Index()
+    for bottle, code, url in reviewed_codes():
+        index.add(bottle, code, url)
+    for row in offers:
+        if (
+            row.gtin
+            and not row.blocked
+            and row.source in ("공개 페이지", "해외 공개 페이지")
+            and _known_bottles().get(listing_key(row.url)) == row.bottle
+        ):
+            index.add(row.bottle, row.gtin, row.url)
+    for bottle, code in local:
+        index.add(bottle, code, "")
+    return index
+
+
 def storefronts():
     """Let the UI show exact supported sizes and source links even before a refresh."""
     links = {BOTTLES[i]: {"데일리샷": url} for i, url in enumerate(DOMESTIC)}
@@ -326,6 +356,15 @@ def listing_mismatch(bottle, url):
 
 
 def read_overseas(shop, listing, html, today):
+    row = _read_overseas(shop, listing, html, today)
+    if row.gtin:
+        for _, code, url in reviewed_codes():
+            if row.url == url and row.gtin != barcodes.normalize(code):
+                raise ValueError("등록 상품과 다른 바코드 · 병입판 재확인")
+    return row
+
+
+def _read_overseas(shop, listing, html, today):
     bottle, name, url = listing
     page = Page()
     page.feed(html)
@@ -393,6 +432,7 @@ def read_overseas(shop, listing, html, today):
         "해외 공개 페이지",
         note=note,
         confirmed=False,
+        gtin=barcodes.from_fields(items[0], info),
     )
 
 

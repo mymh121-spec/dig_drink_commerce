@@ -48,7 +48,7 @@ def demo(budget: int):
                 print(f"  {row.seller} · {row.status}{cost}")
 
 
-def report(state, price_order=False, seller=None, rare=False, country=None):
+def report(state, price_order=False, seller=None, rare=False, country=None, gtin=None):
     rare = rare or bool(country)
     print("처리 엔진 ·", state["engine"])
     print(("가상 시음 · " if state["sample"] else "") + state["summary"])
@@ -56,7 +56,7 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
         print(warning)
     if state["message"]:
         print(state["message"])
-    if not seller and not rare and not state["picks"]:
+    if not seller and not rare and not gtin and not state["picks"]:
         print("선호 근거 부족 · 긍정적으로 평가한 향미가 필요합니다.")
     for code, rate in state["rates"].items():
         print(
@@ -87,6 +87,16 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
         if country:
             picks = [p for p in picks if p["release"]["market"] == country]
         picks.sort(key=lambda p: (p["release"]["domestic"], state["markets"].index(p["release"]["market"])))
+    if gtin:
+        candidates = picks if (seller or rare) else items.values()
+        picks = [
+            dict(item, bottles=[b]) for item in candidates for b in item["bottles"] if gtin in b["barcodes"]
+        ]
+        print(f"GTIN {gtin} · 후보 {len(picks)}건")
+        if not gtin.startswith("0"):
+            print("포장 단위 확인 필요 · 한 병 자동 연결 제외")
+        if len(picks) > 1:
+            print("같은 번호의 후보가 여러 개입니다. 출시판과 배치·캐스크를 대조하세요.")
     if price_order:
         # A miniature or a different cask must not set the position of another bottle.
         picks = [dict(item, bottles=[b]) for item in picks for b in item["bottles"]] + [
@@ -94,19 +104,12 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
         ]
         picks.sort(key=cost)
     for item in picks:
-        print(
-            "\n"
-            + item["name"]
-            + " · "
-            + (
-                seller
-                or (
-                    item["release"]["seller"]
-                    if rare
-                    else ", ".join(dict.fromkeys(r["term"] for r in item["reasons"] if r["positive"]))
-                )
-            )
+        subtitle = seller or (
+            item["release"]["seller"]
+            if rare
+            else ", ".join(dict.fromkeys(r["term"] for r in item["reasons"] if r["positive"]))
         )
+        print("\n" + item["name"] + (" · " + subtitle if subtitle else ""))
         if release := item["release"]:
             domestic = "있음" if release["domestic"] else "없음"
             count = f" · {release['outturn']}병 한정" if release["outturn"] else ""
@@ -131,6 +134,10 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
                 bottle["batch"],
                 bottle["cask"],
             )
+            if bottle["barcodes"]:
+                print("    GTIN", ", ".join(bottle["barcodes"]))
+            if gtin and not gtin.startswith("0"):
+                continue
             winner = next((r for r in bottle["rows"] if r["comparable"]), None)
             if winner:
                 print(f"    최저 총액 {winner['total_krw']:,}원 · {winner['seller']} · {winner['region']}")
@@ -166,6 +173,7 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
 
 
 def main():
+    from .adapters import barcodes
     from .adapters.market import storefronts
     from .adapters.offers import parse_offers
     from .adapters.releases import COUNTRIES
@@ -179,6 +187,7 @@ def main():
     parser.add_argument("--market", action="store_true", help="출처와 함께 추천 상품 표시")
     parser.add_argument("--rare", action="store_true", help="해외 한정판과 현지 제품 표시")
     parser.add_argument("--country", choices=COUNTRIES, help="해외 탐색에서 판매 국가 선택")
+    parser.add_argument("--gtin", type=barcodes.normalize, help="바코드 번호로 등록된 병입판 검색")
     parser.add_argument("--fx", action="store_true", help="상품 조회 없이 환율만 갱신")
     parser.add_argument("--refresh", action="store_true", help="고정된 공개 상품과 환율 조회")
     parser.add_argument(
@@ -203,6 +212,7 @@ def main():
             args.market,
             args.rare,
             args.country,
+            args.gtin,
             args.fx,
             args.price_order,
             args.db,
@@ -222,7 +232,7 @@ def main():
             session.update_rates()
         if args.offers:
             try:
-                session.imported, errors = parse_offers(args.offers.read_bytes())
+                session.imported, errors = parse_offers(args.offers.read_bytes(), session.barcode_index())
                 session.errors.extend(errors)
             except OSError:
                 parser.error("견적 파일을 읽을 수 없습니다.")
@@ -230,7 +240,7 @@ def main():
             from .server import serve
 
             return serve(session, not args.no_open, args.port)
-        report(session.view(args.budget), args.price_order, args.seller, args.rare, args.country)
+        report(session.view(args.budget), args.price_order, args.seller, args.rare, args.country, args.gtin)
     finally:
         store.close()
 

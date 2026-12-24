@@ -298,4 +298,130 @@ $("filters").onclick = () => {
 $("dialog").addEventListener("close", () => {
   if ($("apiKey")) $("modal").replaceChildren();
 });
+// Only the current scan is kept, so an unknown code can be linked after choosing a bottle.
+let lastCode = "";
+function barcodeLabel(b) {
+  return [b.edition, b.vintage && "빈티지 " + b.vintage, b.batch && "배치 " + b.batch,
+    b.cask && "캐스크 " + b.cask, b.ml + "mL", b.abv_tenths / 10 + "%", b.bottles + "병"]
+    .filter(Boolean).join(" · ");
+}
+function barcodeInfo(b) {
+  const codes = Object.entries(b.barcodes);
+  if (!b.can_link && !codes.length) return "";
+  return `<div class="storeList"><small>바코드</small>
+    ${codes.map(([code, url]) => {
+      const text = code + (!code.startsWith("0") ? " · 포장 단위 확인" : "");
+      return url ? link(url, text) : esc(text) + " · 내 연결";
+    }).join(" ")}
+    <button class="text" id="manageCodes">이 병의 바코드 관리</button></div>`;
+}
+
+function barcodeDialog(target = null) {
+  const name = target ? product(target.catalog_id).name : "";
+  const personal = target ? Object.keys(target.barcodes).filter((c) => !target.barcodes[c]) : [];
+  modal(target ? "이 병의 바코드 관리" : "바코드 찾기", `
+    ${target ? `<p><b>${esc(name)}</b><br><small>${esc(barcodeLabel(target))}</small></p>` : ""}
+    <form id="scanForm">
+      <input aria-label="바코드 번호" id="gtin" maxlength="40" inputmode="numeric" autocomplete="off"
+        required placeholder="예) 5010327000176" value="${esc(lastCode)}">
+      <button class="solid">찾기</button>
+    </form>
+    <p class="row"><button id="readPhoto">사진 읽기</button>
+      <input id="barcodePhoto" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+      <span class="hint">JPG · PNG · WebP<br>5MB 이하, 이 PC에서만 처리</span></p>
+    <div id="barcodeResults" aria-live="polite"></div>
+    ${personal.map((c) => `<div class="record">내 연결 · ${esc(c)}
+      <button class="text" data-unlink="${esc(c)}">연결 해제</button></div>`).join("")}`);
+
+  const form = $("scanForm"), field = $("gtin"), results = $("barcodeResults");
+  field.focus();
+  field.select();
+  let sequence = 0;
+  field.oninput = () => {
+    ++sequence;
+    lastCode = "";
+    results.textContent = $("error").textContent = "";
+  };
+  async function lookup(body) {
+    const ticket = ++sequence;
+    $("error").textContent = "";
+    results.textContent = "바코드 확인 중…";
+    try {
+      const { gtin } = await requestExtra("barcode", await body);
+      if (!form.isConnected || ticket !== sequence || !$("dialog").open) return;
+      field.value = lastCode = gtin;
+      const hits = data.items.flatMap((p) =>
+        p.bottles.filter((b) => Object.hasOwn(b.barcodes, gtin)).map((b) => ({ p, b })));
+      const pack = !gtin.startsWith("0");
+      const hint = pack ? "포장 단위 확인이 필요해 한 병 가격에 연결하지 않습니다."
+        : !hits.length ? "미등록 번호입니다. 제품과 규격을 선택한 뒤 ‘이 병의 바코드 관리’에서 연결할 수 있어요."
+        : hits.length > 1 ? "같은 번호의 병입판이 여러 개입니다. 라벨에서 배치와 캐스크를 확인해 선택하세요."
+        : "라벨에 적힌 출시판, 용량과 도수를 대조하세요.";
+      results.innerHTML = `<div class="subhead"><b>후보 ${hits.length}건</b>${badge("GTIN " + gtin, "dim")}</div>
+        <p class="hint">${hint}</p>` + hits.map(({p,b}, i) => `<button data-hit="${i}" ${pack ? "disabled" : ""}>
+          ${esc(p.name)} &nbsp;${badge(b.barcodes[gtin] ? "판매처 표기" : "내 연결")}
+          <small>${esc(barcodeLabel(b))}</small></button>`).join("");
+      for (const el of results.querySelectorAll("[data-hit]")) {
+        el.onclick = () => {
+          const {p, b} = hits[el.dataset.hit];
+          criteria = null;
+          selections.set(p.id, b.spec);
+          closeModal();
+          changeTab("all", p.id);
+          $("list").querySelector(".selected")?.scrollIntoView({block: "nearest", inline: "nearest"});
+          $("detail").scrollIntoView({block: "start"});
+        };
+      }
+      if (target?.can_link && !pack && !Object.hasOwn(target.barcodes, gtin)) {
+        if (hits.some(({b}) => b.ml !== target.ml || b.bottles !== target.bottles)) {
+          error("기존 바코드와 용량 또는 병 수가 다릅니다.");
+          return;
+        }
+        if (hits.some(({p}) => p.producer !== product(target.catalog_id).producer)) {
+          error("다른 생산자의 제품에 등록된 바코드입니다.");
+          return;
+        }
+        results.insertAdjacentHTML("beforeend", `<div class="record">
+          <label><input type="checkbox" id="verifyGtin"> ${esc(name)} · ${esc(barcodeLabel(target))} 라벨과 번호를 확인했습니다.</label>
+          <button id="linkGtin" class="solid" disabled>이 PC에 ${hits.length ? "추가 " : ""}연결</button></div>`);
+        $("verifyGtin").onchange = (e) => { $("linkGtin").disabled = !e.target.checked; };
+        $("linkGtin").onclick = async () => {
+          if (await call("link_gtin", {gtin, spec: target.spec, confirmed: $("verifyGtin").checked})) closeModal();
+        };
+      }
+    } catch (e) {
+      if (form.isConnected && ticket === sequence && $("dialog").open) {
+        results.textContent = "";
+        error(e.message);
+      }
+    }
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    lookup({gtin: field.value.trim()});
+  };
+  $("readPhoto").onclick = () => $("barcodePhoto").click();
+  $("barcodePhoto").onchange = (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    field.value = lastCode = "";
+    field.oninput();
+    if (file.size > 5000000) return error("5MB 이하의 사진을 선택하세요.");
+    lookup(new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({image: reader.result.split(",")[1]});
+      reader.onerror = () => reject(new Error("사진을 읽을 수 없습니다."));
+      reader.readAsDataURL(file);
+    }));
+  };
+  for (const el of $("modal").querySelectorAll("[data-unlink]")) {
+    el.onclick = async () => {
+      if (!confirm("이 번호로 저장한 견적은 재확인 전까지 최저가에서 제외됩니다. 연결을 해제할까요?")) return;
+      if (await call("unlink_gtin", {gtin: el.dataset.unlink, spec: target.spec})) closeModal();
+    };
+  }
+  if (target && lastCode) form.requestSubmit();
+}
+$("barcode").onclick = () => barcodeDialog();
 call();

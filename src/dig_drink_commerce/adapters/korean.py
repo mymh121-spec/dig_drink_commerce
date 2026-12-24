@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 from ..comparison import Bottle, Offer
+from . import barcodes
 from .releases import BOTTLES
 
 KIHYA = "키햐"
@@ -218,4 +219,5 @@ def read(listing, page, today):
             else "일반 지역 한 병 배송 기준 · 제주·도서산간 등 지역 추가 요금과 별도 쿠폰 제외"
         ),
         included=True,
+        gtin=barcodes.from_fields(product, offer),
     )

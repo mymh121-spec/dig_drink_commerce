@@ -80,6 +80,7 @@ def materialize(package, spec, repo, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fetch", action="store_true", help="fetch absent commits into .sources/")
+    parser.add_argument("--try-scan", action="store_true", help="try installing local photo recognition")
     native = parser.add_mutually_exclusive_group()
     native.add_argument("--rust", action="store_true", help="build and require the Rust engine")
     native.add_argument("--try-rust", action="store_true", help="build Rust if the toolchain is installed")
@@ -112,6 +113,24 @@ def main():
             *UV, "pip", "install", "--no-index", "--reinstall", "--python", PYTHON, *sorted(out.glob("*.whl"))
         )
         run(*UV, "pip", "check", "--python", PYTHON)
+    if args.try_scan:
+        try:
+            run(
+                "uv",
+                "--no-config",
+                "--cache-dir",
+                BUILD / "uv-cache",
+                "pip",
+                "install",
+                "--only-binary",
+                ":all:",
+                "--python",
+                PYTHON,
+                "zxing-cpp>=3,<4",
+                "Pillow>=11,<14",
+            )
+        except subprocess.CalledProcessError:
+            print("Photo recognition unavailable. Barcode number lookup is still available.", file=sys.stderr)
     if args.rust or (args.try_rust and shutil.which("cargo") and shutil.which("maturin")):
         try:
             run(sys.executable, "-X", "utf8", ROOT / "native" / "build.py")

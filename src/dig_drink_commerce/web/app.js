@@ -139,6 +139,7 @@ function priceHint(p) {
   return Object.keys(chosen(p)?.stores || {}).length ? "갱신 전" : "견적 없음";
 }
 function render() {
+  $("barcode").disabled = false;
   const query = $("search").value.trim().toLowerCase();
   $("headline").textContent = names[tab];
   $("releaseFilters").hidden = tab !== "rare";
@@ -256,7 +257,8 @@ function priceRow(r, i) {
   return `<details class="prices"><summary><div><b>${esc(r.seller)} · ${esc(r.region)}</b><small>${esc(r.method)} · ${esc(r.source)} · ${esc(r.checked_at ? r.checked_at.slice(0, 16).replace("T", " ") : r.observed)}</small></div>${badge(status, status === "예산 이내" ? "" : status === "예산 초과" ? "warn" : "dim")}<div class="money"><strong>${esc(amount)} ﹀</strong><small>${esc(subtype)}</small></div></summary>
  <div class="cost"><div class="tiles">${tiles.map(([k, v]) => `<div><small>${k}</small>${esc(v)}</div>`).join("")}</div>
  ${r.tax ? taxSummary(r.tax) : ""}<p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
- <div class="row">${link(r.url, "판매처에서 확인")}${deliveryLink(r)}${r.method === "현지 문의" ? "" : `<button data-quote="${i}">${action}</button>`}</div></div></details>`;
+ ${r.gtin ? `<small>GTIN ${esc(r.gtin)}${r.gtin.startsWith("0") ? "" : " · 포장 단위 확인 필요"}</small>` : ""}
+ <div class="row">${link(r.url, "판매처에서 확인")}${deliveryLink(r)}${r.method === "현지 문의" || (r.gtin && !r.gtin.startsWith("0")) ? "" : `<button data-quote="${i}">${action}</button>`}</div></div></details>`;
 }
 function storeLinks(b) {
   const links = Object.entries(b.stores);
@@ -338,6 +340,7 @@ function detail() {
    bottle
      ? `<select class="spec" aria-label="출시판" id="spec">${choices.map((b, i) => `<option value="${i}" ${b === bottle ? "selected" : ""}>${esc(label(b))}</option>`).join("")}</select>
  ${storeLinks(bottle)}
+ ${barcodeInfo(bottle)}
  ${minimumSummary(bottle.rows)}
  ${channelSummary(bottle.rows)}
  ${bottle.rows.map(priceRow).join("") || (Object.keys(bottle.stores).length ? "<p>가격·환율 갱신을 누르면 판매가와 재고를 조회합니다.</p>" : "<p>저장한 견적이 없습니다.</p>")}
@@ -356,6 +359,7 @@ function detail() {
       render();
     };
     $("target").onclick = watchForm;
+    if ($("manageCodes")) $("manageCodes").onclick = () => barcodeDialog(bottle);
   }
   $("taste").onclick = () => tasteForm();
   $("newOffer").onclick = () => offerForm();
@@ -532,6 +536,7 @@ function offerForm(r = {}) {
     (r.source === "해외 공개 페이지" ? r.note + " " : "") +
       "모르는 비용은 비우고 무료일 때만 0을 적으세요. 해외 견적은 현지 세금·내륙 운임을 상품가에, 국제 운임·보험료는 배송비에 입력하세요. 배대지는 주류 취급과 한국 수령이 가능한지 먼저 확인하세요.",
     specFields(bottle) +
+      input("gtin", "바코드 (선택)", r.gtin?.startsWith("0") ? r.gtin : "", 'inputmode="numeric" maxlength="40"') +
       input("seller", "판매처", r.seller, "required") +
       input("region", "지점 또는 배송 지역", r.region === "매장 미선택" || r.method === "현지 판매" ? "" : r.region, "required") +
       input("url", "상품 출처 (https)", r.url, 'type="url" required') +
@@ -557,6 +562,7 @@ function offerForm(r = {}) {
       row: {
         ...specData(d),
         ...taxData(d),
+        ...(d.gtin?.trim() ? { gtin: d.gtin.trim() } : {}),
         seller: d.seller,
         region: d.region,
         url: d.url,
