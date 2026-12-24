@@ -2,6 +2,7 @@
 
 import json
 import threading
+from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -169,13 +170,13 @@ def check_channel_summary(page):
     def summary(*quotes):
         return page.evaluate("rows => channelSummary(rows)", list(quotes))
 
-    local = {"currency": "KRW", "method": "픽업", "total_krw": 55000}
-    overseas = {"currency": "USD", "method": "직배송", "total_krw": 55000}
+    local = {"currency": "KRW", "method": "픽업", "total_krw": 55000, "comparable": True}
+    overseas = {"currency": "USD", "method": "직배송", "total_krw": 55000, "comparable": True}
     assert "총액이 같아요" in summary(local, overseas)
-    assert "직구 총액 미확인" in summary(local, {**overseas, "total_krw": None})
-    assert not summary(local, {**overseas, "total_krw": None, "available": False})
-    assert not summary({**local, "total_krw": None}, overseas)
-    assert not summary(local, {**overseas, "source": "가상"})
+    assert "직구 총액 미확인" in summary(local, {**overseas, "total_krw": None, "comparable": False})
+    assert not summary(local, {**overseas, "total_krw": None, "available": False, "comparable": False})
+    assert not summary({**local, "total_krw": None, "comparable": False}, overseas)
+    assert not summary(local, {**overseas, "source": "가상", "comparable": False})
     assert "가상 견적" in summary({**local, "source": "가상"}, {**overseas, "source": "가상"})
 
 
@@ -288,6 +289,75 @@ def check_forwarding(page, store):
     expect(page.locator(".item")).to_have_count(1)
 
 
+def check_minima(page, origin):
+    """Inspect actual list ordering, a change of size, and the no-winner state."""
+    page.goto(origin)
+    page.locator('[data-tab="all"]').click()
+    product = page.locator('[data-id="glenfiddich-12"]')
+    product.click()
+    template = json.loads(
+        (Path(__file__).resolve().parents[1] / "examples/matched-offers.json").read_bytes()
+    )[0]
+
+    def quote(name, price, **fields):
+        return {
+            **template,
+            "seller": name,
+            "price": price,
+            "url": "https://example.org/" + str(price),
+            "sample": False,
+            "observed": date.today().isoformat(),
+            "note": "화면 검증용 예시",
+            **fields,
+        }
+
+    def load(rows):
+        page.locator("#json").set_input_files(
+            {"name": "prices.json", "mimeType": "application/json", "buffer": json.dumps(rows).encode()}
+        )
+        expect(page.locator("#updates")).to_contain_text(f"견적 {len(rows)}건 반영")
+
+    pending = [
+        quote("품절 매장", 1, available=False),
+        quote("배송 확인 전", 10, korea_delivery_or_pickup=None),
+        quote("예시", 100, sample=True),
+        quote("운임 미확인", 200, shipping=None),
+    ]
+    valid = [
+        quote("기본판", 90000),
+        quote("소용량", 7000, ml=50, product_name="글렌피딕 12년 50mL"),
+        quote("다른 병입판", 63000, edition="Reserve"),
+        quote("다른 상품", 77000, product_name="탐나불린 셰리 캐스크", edition="Sherry Cask Edition"),
+    ]
+    load(pending + valid)
+    for order in ("low", "sticker"):
+        page.locator("#sort").select_option(order)
+        expect(page.locator(".item").first).to_have_attribute("data-id", "tamnavulin-sherry-cask")
+        expect(product.locator(".amount")).to_contain_text("90,000원")
+        expect(product).to_contain_text("700mL")
+        expect(page.locator(".minimum")).to_contain_text("최저 총액 90,000원")
+        expect(page.locator(".minimum")).to_contain_text("품절")
+        expect(page.locator(".minimum")).to_contain_text("수령 미확인")
+        expect(page.locator(".prices").filter(has_text="예시").last).to_contain_text("가상 견적")
+    page.locator("#sort").select_option("low")
+    page.screenshot(path=".build/matching.png", full_page=True)
+    for size, amount in (("50mL", "7,000원"), ("Reserve", "63,000원"), ("700mL", "90,000원")):
+        option = page.locator("#spec option").filter(has_text=size).first
+        page.locator("#spec").select_option(option.get_attribute("value"))
+        expect(product.locator(".amount")).to_have_text("최저 총액 " + amount)
+        expect(page.locator(".minimum b")).to_have_text("최저 총액 " + amount)
+        expected = "tamnavulin-sherry-cask" if size == "700mL" else "glenfiddich-12"
+        expect(page.locator(".item").first).to_have_attribute("data-id", expected)
+    load(pending)
+    for order in ("low", "sticker"):
+        page.locator("#sort").select_option(order)
+        expect(page.locator(".minimum b")).to_have_text("최저 총액 보류")
+        expect(product.locator(".amount")).not_to_contain_text("원")
+        expect(page.locator(".trend")).to_contain_text("이력 · ")
+    page.set_viewport_size({"width": 390, "height": 850})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 if __name__ == "__main__":
     store = Store()
     with make_server(Session(store)) as server, sync_playwright() as playwright:
@@ -299,6 +369,12 @@ if __name__ == "__main__":
             check(page, f"http://127.0.0.1:{server.server_port}")
             check_forwarding(page, store)
             assert "qa-placeholder" not in "\n".join(store.db.iterdump())
+            with closing(Store()) as db, make_server(Session(db)) as other:
+                threading.Thread(target=other.serve_forever, daemon=True).start()
+                try:
+                    check_minima(page, f"http://127.0.0.1:{other.server_port}")
+                finally:
+                    other.shutdown()
             browser.close()
             print("Chrome smoke test passed")
         finally:

@@ -8,16 +8,18 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
+from functools import lru_cache
 from html.parser import HTMLParser
 from http.client import HTTPException
 from urllib.error import HTTPError
+from urllib.parse import parse_qsl, urlsplit
 from urllib.request import urlopen as python_open
 from urllib.response import addinfourl
 
 from .. import engine
 from ..comparison import Offer
 from . import korean, releases
-from .offers import BOTTLES
+from .releases import BOTTLES
 
 DOMESTIC = [
     "https://dailyshot.co/m/item/4330",
@@ -294,6 +296,33 @@ def storefronts():
         for bottle, _, url in listings:
             links.setdefault(bottle, {})[seller] = url
     return links
+
+
+def listing_key(url):
+    """Keep product parameters such as goodsNo and item. Ignore fragments and campaign tags."""
+    parts = urlsplit(url)
+    query = tuple(
+        sorted(
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if not k.lower().startswith("utm_")
+        )
+    )
+    return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/"), query
+
+
+@lru_cache(maxsize=1)
+def _known_bottles():
+    links = {listing_key(url): b for b, shops in storefronts().items() for url in shops.values()}
+    links.update((listing_key(url), b) for b, url in zip(BOTTLES, OVERSEAS, strict=True))
+    return links
+
+
+def listing_mismatch(bottle, url):
+    expected = _known_bottles().get(listing_key(url))
+    if expected and bottle != expected:
+        return f"판매처 주소와 규격 불일치 · {expected.edition} {expected.ml}mL {expected.abv_tenths / 10:g}%"
+    return ""
 
 
 def read_overseas(shop, listing, html, today):

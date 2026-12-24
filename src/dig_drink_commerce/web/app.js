@@ -92,20 +92,21 @@ function chosen(p) {
   const active = list.find((x) => x.spec === selections.get(p.id));
   return (tab === "watch" && !active?.target ? list.find((b) => b.target) : active) || list[0];
 }
-function cheapest(p) {
+function listingRows(p) {
   const shop = $("seller").value;
-  return Math.min(
-    ...(chosen(p)?.rows || [])
-      .filter((r) => !shop || r.seller === shop)
-      .map((r) => r.total_krw)
-      .filter((n) => n != null),
-  );
+  return (chosen(p)?.rows || []).filter((r) => !shop || r.seller === shop);
+}
+function cheapest(p) {
+  return listingRows(p).find((r) => r.comparable)?.total_krw ?? Infinity;
+}
+function stickerRow(rows) {
+  const confirmed = rows.filter((r) => r.comparable);
+  return (confirmed.length ? confirmed : rows)
+    .filter((r) => r.sticker_krw != null)
+    .sort((a, b) => Number(a.sticker_krw) - Number(b.sticker_krw))[0];
 }
 function sticker(p) {
-  const shop = $("seller").value;
-  return Math.min(...(chosen(p)?.rows || [])
-    .filter((r) => (!shop || r.seller === shop) && !r.blocked && r.status !== "가격 재확인")
-    .map((r) => r.currency === "KRW" ? Number(r.price) : r.price_krw ?? Infinity));
+  return Number(stickerRow(listingRows(p))?.sticker_krw ?? Infinity);
 }
 function foreignHint(r) {
   const amount = r.price_krw == null ? "" : "약 " + won(r.price_krw) + " · ";
@@ -116,31 +117,26 @@ function inTargetRange(p) {
   const total = cheapest(p);
   return b?.ml === 700 && b.bottles === 1 && total >= 300000 && total <= 1500000;
 }
-function priceHint(p, shop) {
-  const price = cheapest(p);
+function priceHint(p) {
+  const rows = listingRows(p);
+  const winner = rows.find((r) => r.comparable);
   if ($("sort").value === "sticker") {
-    const value = sticker(p);
-    if (Number.isFinite(value)) return "상품가 " + won(value) + "부터";
+    const row = stickerRow(rows);
+    if (row?.comparable) return "상품가 " + won(row.sticker_krw) + " · 총액 " + won(row.total_krw);
+    if (row) return "참고 · " + foreignHint(row) + " · 총액 보류";
   }
-  if (Number.isFinite(price)) return won(price) + "부터";
-  if (p.release) {
-    const live = chosen(p)?.rows.find((r) => r.source === "해외 공개 페이지");
-    if (!live) return "갱신 전";
-    if (live.blocked || live.status === "가격 재확인") return live.status;
-    return foreignHint(live);
+  if (winner) return "최저 총액 " + won(winner.total_krw);
+  const live = rows.find((r) => r.source === "해외 공개 페이지");
+  if (live && !live.blocked && live.status !== "가격 재확인" && live.available !== false)
+    return "참고 · " + foreignHint(live) + " · 총액 보류";
+  const other = live || rows.find((r) => !["가상", "참고 자료"].includes(r.source));
+  if (other) {
+    if (other.status === "수령 미확인" && other.method === "픽업" && other.currency === "KRW")
+      return "참고 상품가 " + won(other.price) + " · 매장 확인";
+    return other.status + " · 총액 보류";
   }
-  if (!shop) {
-    const foreign = chosen(p)?.rows.find((r) => r.price_krw != null && !r.blocked && r.status !== "가격 재확인");
-    if (foreign) return foreignHint(foreign);
-    if (p.bottles.some((b) => b.rows.length)) return "가격 확인 필요";
-    return p.bottles.some((b) => Object.keys(b.stores).length) ? "갱신 전" : "견적 없음";
-  }
-  const quote = chosen(p)?.rows.find((r) => r.seller === shop);
-  if (!quote) return "갱신 전";
-  if (quote.status === "수령 미확인" && quote.method === "픽업" && quote.currency === "KRW")
-    return won(quote.price) + " · 매장 확인";
-  if (quote.price_krw != null && !quote.blocked && quote.status !== "가격 재확인") return foreignHint(quote);
-  return quote.status;
+  if (rows.some((r) => r.source === "가상")) return "가상 견적 · 최저 총액 보류";
+  return Object.keys(chosen(p)?.stores || {}).length ? "갱신 전" : "견적 없음";
 }
 function render() {
   const query = $("search").value.trim().toLowerCase();
@@ -213,9 +209,11 @@ function render() {
       .map((p, i) => {
         const shop = $("seller").value;
         const active = chosen(p);
-        const amount = esc(priceHint(p, shop));
+        const amount = esc(priceHint(p));
         const info = p.release && tab === "rare"
           ? [p.release.market, p.release.kind, active.ml + "mL", active.abv_tenths / 10 + "%", p.release.outturn && p.release.outturn + "병"].filter(Boolean).join(" · ")
+          : active && p.bottles.length > 1
+          ? (shop ? shop + " · " : "") + label(active)
           : shop
           ? shop + " · " + active.ml + "mL"
           : [...new Set(p.reasons.filter((r) => r.positive).map((r) => r.term))].join(" · ");
@@ -241,7 +239,8 @@ function art(i) {
   return `<div class="art ${["", "alt", "cool"][i % 3]}"><svg viewBox="0 0 72 130" aria-hidden="true"><ellipse cx="37" cy="120" rx="29" ry="5" fill="#241200" opacity=".13"/><path d="M28 11h16v26Q44 42 55 47Q61 50 61 60V112Q61 120 53 120H19Q11 120 11 112V60Q11 50 17 47Q28 42 28 37Z" fill="${color}" stroke="#352b20" stroke-width="1.6"/><rect x="26" y="5" width="20" height="16" rx="2" fill="#302d21"/><path d="M27 14h18M14 109H58" stroke="#f0cb7d" stroke-width="2"/><path d="M32 23V38Q32 45 22 49Q17 53 17 61V103" fill="none" stroke="#fff" opacity=".3" stroke-width="3"/><path d="M12 64L36 58 60 64V98L36 103 12 98Z" fill="#fff4d8"/><circle cx="36" cy="75" r="8" fill="${color}"/><path d="M21 88H51M26 93H46" stroke="#897344" stroke-width="2"/></svg></div>`;
 }
 function priceRow(r, i) {
-  const original = fmt(r.price) + " " + r.currency;
+  const original = r.currency === "KRW" ? won(r.price) : fmt(r.price) + " " + r.currency;
+  const status = r.source === "가상" && r.total_krw != null ? "가상 견적" : r.status;
   const converted = r.price_krw == null ? "" : "약 " + won(r.price_krw);
   const amount = r.total_krw == null ? converted || original : won(r.total_krw);
   const subtype = r.total_krw == null
@@ -254,7 +253,7 @@ function priceRow(r, i) {
     ["환율", fmt(r.krw_per_unit) + (r.krw_per_unit == null ? "" : "원")],
     [r.tax ? "세금 외 비용" : "추가 비용", r.included ? "포함" : won(r.extras_krw)],
   ];
-  return `<details class="prices"><summary><div><b>${esc(r.seller)} · ${esc(r.region)}</b><small>${esc(r.method)} · ${esc(r.source)} · ${esc(r.checked_at ? r.checked_at.slice(0, 16).replace("T", " ") : r.observed)}</small></div>${badge(r.status, r.status === "예산 이내" ? "" : r.status === "예산 초과" ? "warn" : "dim")}<div class="money"><strong>${esc(amount)} ﹀</strong><small>${esc(subtype)}</small></div></summary>
+  return `<details class="prices"><summary><div><b>${esc(r.seller)} · ${esc(r.region)}</b><small>${esc(r.method)} · ${esc(r.source)} · ${esc(r.checked_at ? r.checked_at.slice(0, 16).replace("T", " ") : r.observed)}</small></div>${badge(status, status === "예산 이내" ? "" : status === "예산 초과" ? "warn" : "dim")}<div class="money"><strong>${esc(amount)} ﹀</strong><small>${esc(subtype)}</small></div></summary>
  <div class="cost"><div class="tiles">${tiles.map(([k, v]) => `<div><small>${k}</small>${esc(v)}</div>`).join("")}</div>
  ${r.tax ? taxSummary(r.tax) : ""}<p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
  <div class="row">${link(r.url, "판매처에서 확인")}${deliveryLink(r)}${r.method === "현지 문의" ? "" : `<button data-quote="${i}">${action}</button>`}</div></div></details>`;
@@ -264,17 +263,30 @@ function storeLinks(b) {
   if (!links.length) return "";
   return `<div class="storeList"><small>자동 조회</small>${links.map(([shop, url]) => link(url, shop)).join("")}</div>`;
 }
+function minimumSummary(rows) {
+  const real = rows.filter((r) => !["가상", "참고 자료"].includes(r.source));
+  if (!real.length) return "";
+  const valid = real.filter((r) => r.comparable);
+  const best = valid[0];
+  const excluded = [...new Set(real.filter((r) => !r.comparable).map((r) => r.status))];
+  const title = best ? "최저 총액 " + won(best.total_krw) : "최저 총액 보류";
+  const seller = best ? [best.seller, best.region].join(" · ") : "";
+  return `<div class="minimum"><b>${esc(title)}</b>${badge("비교 가능 " + valid.length + "건", best ? "" : "dim")}
+    ${esc(seller)}${excluded.length ? "<small>비교 제외 · " + esc(excluded.join(" / ")) + "</small>" : ""}</div>`;
+}
 function channelSummary(rows) {
   // Session.view sorts eligible totals first within one exact bottle specification.
-  const valid = rows.filter((r) => Number.isSafeInteger(r.total_krw));
-  const sample = valid.length > 0 && valid.every((r) => r.source === "가상");
-  const prices = valid.filter((r) => (r.source === "가상") === sample);
+  const sample = !rows.some((r) => !["가상", "참고 자료"].includes(r.source));
+  const prices = rows.filter((r) => sample
+    ? r.source === "가상" && Number.isSafeInteger(r.total_krw)
+    : r.comparable);
   const local = prices.find((r) => r.currency === "KRW" && ["픽업", "국내 택배"].includes(r.method));
   if (!local) return "";
   const overseas = prices.find((r) => ["직배송", "배대지"].includes(r.method));
   if (!overseas) {
     const pending = rows.some(
       (r) =>
+        r.source !== "참고 자료" && !r.blocked &&
         ["직배송", "배대지", "현지 판매"].includes(r.method) &&
         (r.source === "가상") === sample &&
         r.total_krw == null &&
@@ -306,7 +318,7 @@ function historySummary(b) {
       : t.change === 0
         ? "직전 관측일과 동일"
         : `직전 관측일보다 ${won(Math.abs(t.change))} ${t.change < 0 ? "하락" : "상승"}`;
-  return `<div class="trend"><b>최근 관측일 최저가 ${won(t.latest)}</b>${badge(delta, t.change > 0 ? "warn" : "dim")}
+  return `<div class="trend"><b>이력 · ${esc(b.history[0].day)} 최저 총액 ${won(t.latest)}</b>${badge(delta, t.change > 0 ? "warn" : "dim")}
   <small>최근 ${b.history.length}건 · 관측일 ${t.days}개 · 일별 최저가 범위 ${won(t.low)} ~ ${won(t.high)}</small></div>`;
 }
 function detail() {
@@ -326,6 +338,7 @@ function detail() {
    bottle
      ? `<select class="spec" aria-label="출시판" id="spec">${choices.map((b, i) => `<option value="${i}" ${b === bottle ? "selected" : ""}>${esc(label(b))}</option>`).join("")}</select>
  ${storeLinks(bottle)}
+ ${minimumSummary(bottle.rows)}
  ${channelSummary(bottle.rows)}
  ${bottle.rows.map(priceRow).join("") || (Object.keys(bottle.stores).length ? "<p>가격·환율 갱신을 누르면 판매가와 재고를 조회합니다.</p>" : "<p>저장한 견적이 없습니다.</p>")}
  <p class="hint">${bottle.rows.some((r) => r.method === "국내 택배") ? "국내 택배는 일반 지역 한 병 기준입니다. 제주·도서산간 추가 요금은 별도로 확인하세요." : "가격을 눌러 세부 비용을 확인하세요. 매장 미선택 픽업과 배송 미확인 상품은 총액을 보류합니다."}</p>
@@ -380,7 +393,10 @@ $("seller").onchange = () => {
   criteria = null;
   changeTab(tab === "rare" ? "rare" : "all", "", true);
 };
-$("sort").onchange = render;
+$("sort").onchange = () => {
+  render();
+  $("list").scrollTo(0, 0);
+};
 $("budget").onchange = () => call();
 $("refresh").onclick = () => call("refresh");
 $("refreshFx").onclick = () => call("fx");

@@ -11,6 +11,13 @@ from ddc_drink_core.catalog import Product
 from ..comparison import Bottle, Offer
 from . import world
 
+# Standard releases shared by the Korean shops and the international listings.
+BOTTLES = [
+    Bottle("tamnavulin-sherry-cask", "Sherry Cask Edition", 700, 400),
+    Bottle("redbreast-lustau", "Lustau Edition", 700, 460),
+    Bottle("glenfiddich-12", "Our Original Twelve", 700, 400),
+]
+
 WB = "Whiskybase Shop"
 GLEN = "The GlenAllachie"
 ONLINE = "Whisky-Online Shop"
@@ -81,6 +88,7 @@ class Release:
         # Only a matching, confirmed, non-demo domestic listing changes the classification.
         domestic = any(
             r["source"] not in ("가상", "참고 자료")
+            and not r["blocked"]
             and r["method"] in ("국내 택배", "픽업")
             and r["currency"] == "KRW"
             and r["confirmed"]

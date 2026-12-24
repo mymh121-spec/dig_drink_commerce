@@ -2,38 +2,62 @@
 
 import json
 import re
+import unicodedata
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from ..comparison import Bottle, Offer
-from . import customs, rates
+from . import customs, market, rates
 from .drink import catalog, match_names
-from .releases import RELEASES
+from .releases import BOTTLES, RELEASES
+
+__all__ = ["BOTTLES", "CURRENCIES", "parse_offers", "parse_row"]
 
 CURRENCIES = ("KRW", *rates.CODES)
-BOTTLES = [
-    Bottle("tamnavulin-sherry-cask", "Sherry Cask Edition", 700, 400),
-    Bottle("redbreast-lustau", "Lustau Edition", 700, 460),
-    Bottle("glenfiddich-12", "Our Original Twelve", 700, 400),
-]
+VOLUME = re.compile(r"(?<![\d.,])([0-9]{1,6}(?:[.,][0-9]{1,3})?)\s*(ml|cl|l)$", re.IGNORECASE | re.ASCII)
+STRENGTH = re.compile(r"(?<![\d.,])([0-9]{1,3}(?:[.,][0-9]{1,2})?)\s*(?:도|%)$")
+
+
+def _millilitres(volume):
+    digits, unit = volume[1].replace(",", "."), volume[2].lower()
+    if unit == "ml" and "." in digits:
+        # An integer mL field cannot represent fractions. Accept grouped thousands explicitly.
+        if not re.fullmatch(r"[1-9][0-9]{0,2}\.[0-9]{3}", digits):
+            return None
+        return int(digits.replace(".", ""))
+    return Decimal(digits) * {"ml": 1, "cl": 10, "l": 1000}[unit]
 
 
 def _resolve(rows):
     # Only a trailing, explicitly labelled volume can be omitted from a product alias.
     inputs = {}
+    full_names = {}
     for i, row in enumerate(rows):
         if not isinstance(row, dict) or "product_name" not in row:
             continue
         raw = row["product_name"]
-        name = raw.strip() if isinstance(raw, str) and len(raw) <= 300 else ""
-        volume = re.search(r"\s*(\d+)\s*(ml|cl)\s*$", name, re.IGNORECASE | re.ASCII)
+        name = unicodedata.normalize("NFKC", raw).strip() if isinstance(raw, str) and len(raw) <= 300 else ""
+        volume = VOLUME.search(name)
         if volume:
-            amount = int(volume[1]) * (10 if volume[2].lower() == "cl" else 1)
-            name = name[: volume.start()] if amount == row.get("ml") else ""
+            if _millilitres(volume) != row.get("ml"):
+                continue
+            full_names[i] = name
+            name = name[: volume.start()].rstrip()
+        # Keep the strength in the alias. A known name such as 감홍로 40도 also asserts the ABV.
+        strength = STRENGTH.search(name)
+        if strength and Decimal(strength[1].replace(",", ".")) * 10 != row.get("abv_tenths"):
+            full_names.pop(i, None)
+            continue
         inputs[i] = name
-    return dict(zip(inputs, match_names(inputs.values()), strict=True)) if inputs else {}
+    resolved = dict(zip(inputs, match_names(inputs.values()), strict=True)) if inputs else {}
+    # A registered title can itself end in "0,7l". Never resolve two different aliases by guesswork.
+    if full_names:
+        for i, pid in zip(full_names, match_names(full_names.values()), strict=True):
+            if pid:
+                resolved[i] = pid if resolved[i] in (None, pid) else None
+    return resolved
 
 
 def _parse(row, resolved):
@@ -138,6 +162,8 @@ def _parse(row, resolved):
             raise ValueError
     except ValueError:
         raise ValueError("url") from None
+    if mismatch := market.listing_mismatch(bottle, url):
+        raise ValueError(mismatch)
     observed = day("observed")
     timestamp = string("checked_at", "")
     if timestamp:

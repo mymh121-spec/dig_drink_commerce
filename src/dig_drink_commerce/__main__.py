@@ -66,7 +66,7 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
 
     def cost(item):
         return min(
-            (r["total_krw"] for b in item["bottles"] for r in b["rows"] if r["total_krw"] is not None),
+            (r["total_krw"] for b in item["bottles"] for r in b["rows"] if r["comparable"]),
             default=float("inf"),
         )
 
@@ -88,6 +88,10 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
             picks = [p for p in picks if p["release"]["market"] == country]
         picks.sort(key=lambda p: (p["release"]["domestic"], state["markets"].index(p["release"]["market"])))
     if price_order:
+        # A miniature or a different cask must not set the position of another bottle.
+        picks = [dict(item, bottles=[b]) for item in picks for b in item["bottles"]] + [
+            item for item in picks if not item["bottles"]
+        ]
         picks.sort(key=cost)
     for item in picks:
         print(
@@ -127,6 +131,11 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
                 bottle["batch"],
                 bottle["cask"],
             )
+            winner = next((r for r in bottle["rows"] if r["comparable"]), None)
+            if winner:
+                print(f"    최저 총액 {winner['total_krw']:,}원 · {winner['seller']} · {winner['region']}")
+            elif bottle["rows"]:
+                print("    최저 총액 보류")
             if rare and not any(r["source"] == "해외 공개 페이지" for r in bottle["rows"]):
                 print("   조회 필요", item["url"])
             elif seller and not bottle["rows"]:
@@ -138,6 +147,7 @@ def report(state, price_order=False, seller=None, rare=False, country=None):
                 print(
                     " ",
                     row["seller"],
+                    "가상 견적" if row["source"] == "가상" else "",
                     row["region"],
                     row["price"],
                     row["currency"],

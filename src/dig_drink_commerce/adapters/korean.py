@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 from ..comparison import Bottle, Offer
-from .offers import BOTTLES
+from .releases import BOTTLES
 
 KIHYA = "키햐"
 DAMHWA = "술담화"

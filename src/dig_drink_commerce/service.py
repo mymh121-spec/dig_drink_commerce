@@ -4,7 +4,7 @@ import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
-from datetime import date
+from datetime import date, datetime
 
 from . import engine
 from .adapters import market, rates
@@ -13,6 +13,77 @@ from .adapters.offers import parse_offers, parse_row
 from .adapters.releases import COUNTRIES, RELEASES
 from .comparison import Bottle, batch, group_quotes
 from .storage import key
+
+
+def _observation_order(row):
+    return (
+        row.observed or date.min,
+        datetime.fromisoformat(row.checked_at).timestamp() if row.checked_at else 0,
+    )
+
+
+def _quote_key(row):
+    return row.bottle, row.seller, row.region, row.method, market.listing_key(row.url)
+
+
+def _priority(row):
+    # When timestamps tie, explicit unavailability wins, followed by an outstanding check.
+    flags = (row.available, row.korea_delivery_or_pickup)
+    return _observation_order(row), False in flags, None in flags
+
+
+def _current_quotes(rows):
+    current = {}
+    for row in rows:
+        # Demo data and overseas previews must never replace a user's confirmed quote.
+        kind = row.source if row.source in ("해외 공개 페이지", "가상") else "견적"
+        ident = _quote_key(row), kind
+        old = current.get(ident)
+        if old is None or _priority(row) >= _priority(old):
+            current[ident] = row
+    sold = {
+        (r.bottle, market.listing_key(r.url)): r
+        for r in current.values()
+        if r.source == "해외 공개 페이지"
+        and r.available is False
+        and r.observed is not None
+        and not r.blocked
+        and 0 <= (date.today() - r.observed).days <= r.valid_days
+    }
+    for row in current.values():
+        if mismatch := market.listing_mismatch(row.bottle, row.url):
+            yield replace(row, blocked=mismatch)
+            continue
+        listing = sold.get((row.bottle, market.listing_key(row.url)))
+        if listing and row.source == "직접 입력" and _observation_order(listing) >= _observation_order(row):
+            yield replace(row, blocked="판매처 품절 · 재고 재확인")
+            continue
+        yield row
+
+
+def _price_row(offer, result, failed):
+    data = vars(offer).copy()
+    data.pop("bottle")
+    converted = rates.display_krw(offer, failed)
+    comparable = result.total_krw is not None and offer.source not in ("가상", "참고 자료")
+    # Public foreign listings may still be browsed by sticker price before delivery is confirmed.
+    preview = (
+        offer.source == "해외 공개 페이지"
+        and offer.available is not False
+        and offer.korea_delivery_or_pickup is not False
+        and offer.bottle.bottles == 1
+        and not offer.blocked
+        and offer.observed is not None
+        and 0 <= (date.today() - offer.observed).days <= offer.valid_days
+    )
+    sticker = offer.price if offer.currency == "KRW" else converted
+    return {
+        **data,
+        **vars(result),
+        "price_krw": converted,
+        "comparable": comparable,
+        "sticker_krw": sticker if comparable or preview else None,
+    }
 
 
 class Session:
@@ -33,21 +104,10 @@ class Session:
     def quotes(self):
         saved = self.store.offers()
         prices, failed = self.store.rates()
-        current = {}
-        for row in [*saved, *self.imported]:
-            ident = (
-                row.bottle,
-                row.seller,
-                row.region,
-                row.method,
-                row.url,
-                row.source == "해외 공개 페이지",
-            )
-            if ident not in current or row.observed >= current[ident].observed:
-                current[ident] = row
-        urls = {(row.bottle, row.url) for row in current.values()}
+        current = list(_current_quotes([*saved, *self.imported]))
+        urls = {(row.bottle, row.url) for row in current if row.source != "가상"}
         refs = [r for r in market.reference_pairs() if (r.bottle, r.url) not in urls]
-        return [rates.apply_rate(row, prices, failed) for row in [*current.values(), *refs]]
+        return [rates.apply_rate(row, prices, failed) for row in [*current, *refs]]
 
     def update_rates(self, refreshed=None):
         if refreshed is None:
@@ -125,11 +185,7 @@ class Session:
             if row.source == "가상":
                 raise ValueError("가상 자료는 직접 저장할 수 없습니다.")
             self.store.save([row])
-            self.imported = [
-                x
-                for x in self.imported
-                if (x.bottle, x.seller, x.region, x.url) != (row.bottle, row.seller, row.region, row.url)
-            ]
+            self.imported = [x for x in self.imported if _quote_key(x) != _quote_key(row)]
             self.message = "견적을 이 PC에 저장했습니다."
         elif op == "refresh":
             self.update()
@@ -197,13 +253,8 @@ class Session:
             release = RELEASES.get(pid)
             special = None
             for b in by_product.get(pid, []):
-                rows = []
-                for i in grouped.get(b, []):
-                    data = vars(quotes[i]).copy()
-                    data.pop("bottle")
-                    data["price_krw"] = rates.display_krw(quotes[i], failed)
-                    rows.append({**data, **vars(results[i])})
-                rows.sort(key=lambda x: (x["total_krw"] is None, x["total_krw"] or 0))
+                rows = [_price_row(quotes[i], results[i], failed) for i in grouped.get(b, [])]
+                rows.sort(key=lambda x: (not x["comparable"], x["source"] == "가상", x["total_krw"] or 0))
                 if release and b == release.bottle:
                     special = release.summary(rows)
                 bottles.append(

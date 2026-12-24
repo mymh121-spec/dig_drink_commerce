@@ -311,6 +311,7 @@ aside {
 .storeList a {
   margin: 0;
 }
+.minimum,
 .channel,
 .trend {
   display: flex;
@@ -328,13 +329,16 @@ aside {
   background: #edf4ec;
   overflow-wrap: anywhere;
 }
+.minimum b,
 .channel b,
 .trend b {
   color: var(--green);
 }
+.minimum small,
 .channel small,
 .trend small {
   flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 #engine {
   letter-spacing: 0.03em;
