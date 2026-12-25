@@ -1,5 +1,9 @@
 "use strict";
 // Isolated requests never serialize view state, files or journal records.
+function todayISO() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
 async function requestExtra(op, input = {}) {
   const response = await fetch("/api", {
     method: "POST",
@@ -37,8 +41,16 @@ function taxSummary(t) {
     .join("")}</div>
   <small>${esc(t.day)} 확인 · 과세환율 ${fmt(t.fx)}원 · USD ${fmt(t.usd)}원</small></div>`;
 }
+function tariffChips() {
+  const guide = data?.tariffs?.[current?.category];
+  if (!guide) return "";
+  return `<div class="presetRow"><small>HS ${esc(guide.hs)} 참고 세율</small>${guide.presets
+    .map((p) => `<button type="button" class="preset" data-duty="${esc(p.pct)}">${esc(p.label)}</button>`)
+    .join("")}</div>`;
+}
 function taxFields(r) {
   const t = r.tax;
+  const currentDay = todayISO();
   const auto =
     t?.mode ||
     (r.method === "직배송" && ["해외 공개 페이지", "참고 자료"].includes(r.source) ? "personal" : "manual");
@@ -54,10 +66,11 @@ function taxFields(r) {
   ${link("https://www.customs.go.kr/kcs/ad/tax/BuyTaxCalculation.do?mi=2853", "공식 계산기")}
   <p class="hint" id="rateInfo">결제 환율과 별도입니다. 적용일과 통화 1단위당 원화를 확인하세요.</p>
   <div class="fields">
-  ${input("customs_rate", "상품 과세환율 (원)", t?.day === data.day ? t.fx : "", decimal)}
-  ${input("customs_usd", "USD 과세환율 (원)", t?.day === data.day ? t.usd : "", decimal)}
+  ${input("customs_rate", "상품 과세환율 (원)", t?.day === currentDay ? t.fx : "", decimal)}
+  ${input("customs_usd", "USD 과세환율 (원)", t?.day === currentDay ? t.usd : "", decimal)}
   ${input("duty_pct", "확인한 관세율 (%)", t?.entered, decimal + ' max="100"')}
-  <p class="hint">면제 대상이 아닐 때 위스키·와인은 빈칸이면 기본관세 30%로 가정합니다. 협정세율은 별도 확인 후 입력하세요.</p>
+  ${tariffChips()}
+  <p class="hint">면제 대상이 아닐 때 위스키·와인은 빈칸이면 기본관세 30%로 가정합니다. 협정세율은 원산지 증빙과 직접운송 요건을 확인한 뒤 선택하세요.</p>
   </div><button type="button" id="previewTax">예상 세금 계산</button>
   <div id="taxResult" aria-live="polite"></div>
   <label id="taxReview" hidden><input type="checkbox" name="tax_confirmed"> 과세환율과 통관 조건, 예상 세액을 확인함</label>
@@ -69,7 +82,7 @@ function taxData(d) {
   if (d.tax_mode === "manual") return {};
   return {
     tax_mode: d.tax_mode,
-    tax_day: data.day,
+    tax_day: todayISO(),
     customs_rate: d.customs_rate,
     customs_usd: d.customs_usd,
     duty_pct: d.duty_pct,
@@ -97,7 +110,7 @@ function bindTax() {
     const manual = fields.tax_mode.value === "manual";
     $("taxPanel").hidden = manual;
     $("taxPanel")
-      .querySelectorAll("input")
+      .querySelectorAll("input,.preset")
       .forEach((el) => (el.disabled = manual));
     $("includedLabel").hidden = !manual;
     if (!manual) fields.included.checked = false;
@@ -108,6 +121,12 @@ function bindTax() {
     form.querySelector('[type="submit"]').disabled = !manual;
   };
   clear();
+  for (const btn of $("taxPanel").querySelectorAll("[data-duty]")) {
+    btn.onclick = () => {
+      fields.duty_pct.value = btn.dataset.duty;
+      clear();
+    };
+  }
   form.addEventListener("input", (e) => {
     const name = e.target.name;
     if (name === "tax_confirmed") {
@@ -301,6 +320,39 @@ $("dialog").addEventListener("close", () => {
 });
 // Only the current scan is kept, so an unknown code can be linked after choosing a bottle.
 let lastCode = "";
+let activeStream = null;
+function stopCamera() {
+  if (activeStream) {
+    activeStream.getTracks().forEach((t) => t.stop());
+    activeStream = null;
+  }
+  const box = $("cameraBox"),
+    video = $("cameraVideo");
+  if (video) video.srcObject = null;
+  if (box) box.hidden = true;
+}
+$("dialog").addEventListener("close", stopCamera);
+if ($("fxTrend")) {
+  $("fxTrend").onclick = async () => {
+    if (!data || busy) return;
+    modal("30일 환율 추이 · Frankfurter 공개 API", '<p class="hint" id="trendStatus">한 달 전 기준 환율과 비교하는 중…</p><div id="trendRows"></div>');
+    try {
+      const res = await requestExtra("fx_trend", { days: 30 });
+      if (!$("trendRows")?.isConnected) return;
+      $("trendStatus").textContent = `기준일 ${res.target_day} 대비 1단위당 원화 변동입니다. 로그인 없이 공개 중앙은행 고시 환율만 조회합니다.`;
+      $("trendRows").innerHTML = res.items
+        .map((r) => {
+          const up = r.pct > 0,
+            flat = r.pct === 0;
+          const label = flat ? "변동 없음" : up ? "원화 약세 · 직구 부담 상승" : "원화 강세 · 직구 부담 완화";
+          return `<div class="record fxTrendRow"><div><b>${esc(r.code)} ${fmt(r.current)}원</b> <small>(${esc(r.source)} · ${esc(r.day)})</small><p><small>30일 전 (${esc(r.past_day)}) ${fmt(r.past)}원 → ${esc(r.diff)}원 (${r.pct > 0 ? "+" : ""}${r.pct.toFixed(2)}%)</small></p></div>${badge(label, up ? "warn" : "dim")}</div>`;
+        })
+        .join("");
+    } catch (e) {
+      if ($("trendStatus")?.isConnected) $("trendStatus").textContent = e.message;
+    }
+  };
+}
 function barcodeLabel(b) {
   return [b.edition, b.vintage && "빈티지 " + b.vintage, b.batch && "배치 " + b.batch,
     b.cask && "캐스크 " + b.cask, b.ml + "mL", b.abv_tenths / 10 + "%", b.bottles + "병"]
@@ -318,7 +370,8 @@ function barcodeInfo(b) {
 }
 
 function barcodeDialog(target = null) {
-  const name = target ? product(target.catalog_id).name : "";
+  stopCamera();
+  const name = target ? product(target.catalog_id)?.name || target.catalog_id : "";
   const personal = target ? Object.keys(target.barcodes).filter((c) => !target.barcodes[c]) : [];
   modal(target ? "이 병의 바코드 관리" : "바코드 찾기", `
     ${target ? `<p><b>${esc(name)}</b><br><small>${esc(barcodeLabel(target))}</small></p>` : ""}
@@ -327,9 +380,14 @@ function barcodeDialog(target = null) {
         required placeholder="예) 5010327000176" value="${esc(lastCode)}">
       <button class="solid">찾기</button>
     </form>
-    <p class="row"><button id="readPhoto">사진 읽기</button>
+    <p class="row"><button type="button" id="readPhoto">사진 읽기</button>
+      <button type="button" id="liveScan">실시간 카메라</button>
       <input id="barcodePhoto" type="file" accept="image/jpeg,image/png,image/webp" hidden>
-      <span class="hint">JPG · PNG · WebP<br>5MB 이하, 이 PC에서만 처리</span></p>
+      <span class="hint">사진·카메라 프레임은 이 PC 메모리에서만 처리</span></p>
+    <div id="cameraBox" hidden>
+      <video id="cameraVideo" playsinline muted></video>
+      <button type="button" class="text" id="stopScan">카메라 닫기</button>
+    </div>
     <div id="barcodeResults" aria-live="polite"></div>
     ${personal.map((c) => `<div class="record">내 연결 · ${esc(c)}
       <button class="text" data-unlink="${esc(c)}">연결 해제</button></div>`).join("")}`);
@@ -340,6 +398,7 @@ function barcodeDialog(target = null) {
   let sequence = 0;
   field.oninput = () => {
     ++sequence;
+    stopCamera();
     lastCode = "";
     results.textContent = $("error").textContent = "";
   };
@@ -390,6 +449,53 @@ function barcodeDialog(target = null) {
           if (await call("link_gtin", {gtin, spec: target.spec, confirmed: $("verifyGtin").checked})) closeModal();
         };
       }
+      if (!pack) {
+        results.insertAdjacentHTML("beforeend", `<div class="record openFactsBox">
+          <button type="button" id="openFacts">공개 상품 DB 조회 (Open Food Facts)</button>
+          <div id="openFactsResult"></div></div>`);
+        $("openFacts").onclick = async (ev) => {
+          const btn = ev.currentTarget, box = $("openFactsResult");
+          btn.disabled = true;
+          box.textContent = "Open Food Facts 공개 DB 조회 중…";
+          try {
+            const info = await requestExtra("open_facts", { gtin });
+            if (!box.isConnected || ticket !== sequence) return;
+            if (!info.found) {
+              box.innerHTML = `<p class="hint">공개 DB에 아직 등록되지 않은 번호입니다. ${link(info.source_url, "Open Food Facts")}</p>`;
+              return;
+            }
+            const matched = info.matched_id ? product(info.matched_id) : null;
+            const summary = [info.brand, info.name, info.ml && info.ml + "mL", info.abv_tenths && info.abv_tenths / 10 + "%"].filter(Boolean).join(" · ");
+            const canDraft = Boolean(matched || target || current);
+            box.innerHTML = `<p><b>${esc(summary || "이름 미상")}</b> ${link(info.source_url, "출처")}</p>
+              <p class="hint">공개 크라우드소싱 참고 정보입니다. 병 라벨의 출시판·배치·캐스크·도수를 직접 확인하세요.${matched ? ` 카탈로그 후보: ${esc(matched.name)}` : ""}</p>
+              ${canDraft ? '<button type="button" id="draftFromFacts">이 초안으로 견적 입력</button>' : ""}`;
+            if ($("draftFromFacts")) {
+              $("draftFromFacts").onclick = () => {
+                const chosenProduct = matched || (target ? product(target.catalog_id) : current);
+                if (!chosenProduct) return;
+                closeModal();
+                changeTab("all", chosenProduct.id);
+                const base = target || chosen(chosenProduct) || {};
+                offerForm(
+                  { gtin, url: info.source_url },
+                  {
+                    ...base,
+                    edition: base.edition || info.name || "",
+                    ml: info.ml || base.ml || "",
+                    abv_tenths: info.abv_tenths || base.abv_tenths || "",
+                    bottles: 1,
+                  },
+                );
+              };
+            }
+          } catch (err) {
+            if (box.isConnected) box.textContent = err.message;
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      }
     } catch (e) {
       if (form.isConnected && ticket === sequence && $("dialog").open) {
         results.textContent = "";
@@ -401,7 +507,59 @@ function barcodeDialog(target = null) {
     e.preventDefault();
     lookup({gtin: field.value.trim()});
   };
-  $("readPhoto").onclick = () => $("barcodePhoto").click();
+  $("readPhoto").onclick = () => {
+    stopCamera();
+    $("barcodePhoto").click();
+  };
+  $("stopScan").onclick = stopCamera;
+  $("liveScan").onclick = async () => {
+    stopCamera();
+    $("error").textContent = "";
+    if (typeof BarcodeDetector !== "function" || !navigator.mediaDevices?.getUserMedia) {
+      return error("이 브라우저는 실시간 바코드 인식을 지원하지 않습니다. ‘사진 읽기’나 번호 입력을 사용하세요.");
+    }
+    try {
+      const detector = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a"] });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      if (!form.isConnected || !$("dialog").open) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      activeStream = stream;
+      const video = $("cameraVideo");
+      video.srcObject = stream;
+      $("cameraBox").hidden = false;
+      await video.play();
+      let busyFrame = false;
+      const scanTick = async () => {
+        if (activeStream !== stream || !$("dialog").open) return;
+        if (!busyFrame && video.readyState >= 2) {
+          busyFrame = true;
+          try {
+            const found = await detector.detect(video);
+            const code = found.find((b) => b.rawValue)?.rawValue;
+            if (code && activeStream === stream) {
+              stopCamera();
+              lookup({ gtin: code.trim() });
+              return;
+            }
+          } catch (_) {
+            // Keep scanning subsequent frames.
+          } finally {
+            busyFrame = false;
+          }
+        }
+        setTimeout(scanTick, 240);
+      };
+      setTimeout(scanTick, 240);
+    } catch (_) {
+      stopCamera();
+      error("카메라 권한 또는 장치 연결을 확인하거나 ‘사진 읽기’를 사용하세요.");
+    }
+  };
   $("barcodePhoto").onchange = (e) => {
     const file = e.target.files[0];
     e.target.value = "";

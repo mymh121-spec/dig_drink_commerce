@@ -163,7 +163,8 @@ def _parse(row, resolved, index):
         if (
             u.scheme != "https"
             or not u.hostname
-            or u.username
+            or u.username is not None
+            or u.password is not None
             or "\\" in url
             or any(ch.isspace() for ch in url)
         ):

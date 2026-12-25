@@ -1,6 +1,6 @@
 """Shared Python HTTP helper that refuses redirects before following them."""
 
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -11,5 +11,6 @@ class _NoRedirect(HTTPRedirectHandler):
 _OPENER = build_opener(_NoRedirect)
 
 
-def open_no_redirect(url, timeout=8):
-    return _OPENER.open(url, timeout=timeout)
+def open_no_redirect(url, timeout=8, headers=None):
+    target = Request(url, headers=headers) if headers else url
+    return _OPENER.open(target, timeout=timeout)

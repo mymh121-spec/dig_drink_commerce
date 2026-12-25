@@ -8,7 +8,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .adapters import barcodes, customs, freellmapi
+from .adapters import barcodes, customs, freellmapi, rates
 from .storage import encode
 
 STATIC = Path(__file__).with_name("web")
@@ -32,7 +32,7 @@ def make_server(session, port=0):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             )
             self.end_headers()
             self.wfile.write(payload)
@@ -47,7 +47,10 @@ def make_server(session, port=0):
             if self.headers.get("Host") != host or self.path not in paths:
                 return self.send_data("{}", status=404)
             file, mime = paths[self.path]
-            self.send_data((STATIC / file).read_text(encoding="utf-8").replace("__TOKEN__", token), mime)
+            content = (STATIC / file).read_text(encoding="utf-8")
+            if file == "index.html":
+                content = content.replace("__TOKEN__", token)
+            self.send_data(content, mime)
 
         def do_POST(self):
             if (
@@ -72,6 +75,12 @@ def make_server(session, port=0):
                         else barcodes.normalize(data["gtin"])
                     )
                     return self.send_data(encode({"gtin": code}))
+                if data["op"] == "open_facts":
+                    return self.send_data(encode(barcodes.lookup_open_facts(data["gtin"])))
+                if data["op"] == "fx_trend":
+                    with lock:
+                        cached, _ = session.store.rates()
+                    return self.send_data(encode(rates.compare_history(cached, data.get("days", 30))))
                 if data["op"] == "customs":
                     return self.send_data(encode(customs.fetch_rates()))
                 if data["op"] == "tax":
@@ -98,6 +107,7 @@ def make_server(session, port=0):
             return self.send_data(result)
 
     server = ThreadingHTTPServer(("127.0.0.1", port), API)
+    server.daemon_threads = True
     host = "127.0.0.1:" + str(server.server_port)
     return server
 

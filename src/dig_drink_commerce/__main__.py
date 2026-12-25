@@ -1,6 +1,7 @@
 """Local demo with synthetic tasting notes and price observations."""
 
 import argparse
+import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -169,11 +170,34 @@ def report(state, price_order=False, seller=None, rare=False, country=None, gtin
                     print(
                         f"    예상 세금 {tax['total']:,}원 · 관세 {tax['duty']:,}원 · 주세 {tax['liquor']:,}원 · 교육세 {tax['education']:,}원 · 부가세 {tax['vat']:,}원"
                     )
+                elif allow := row.get("allowance"):
+                    extra = (
+                        f" · 최소 주세 등 {allow['min_tax_krw']:,}원 반영 후 운임·수수료 한도 {allow['after_tax_krw']:,}원"
+                        if allow["after_tax_krw"] is not None
+                        else ""
+                    )
+                    print(
+                        f"    손익분기 참고 ({allow['ceiling_kind']} {allow['ceiling_krw']:,}원 기준) · 총 여유 {allow['gross_krw']:,}원{extra}"
+                    )
                 print("   ", row["observed"], row["url"])
 
 
+def report_watches(state):
+    items = {x["id"]: x["name"] for x in state["items"]}
+    notices = state["notices"]
+    if not notices:
+        print("새 목표가 알림 없음")
+        return
+    for n in notices:
+        b = json.loads(n["spec"])
+        name = items.get(b["catalog_id"], b["catalog_id"])
+        print(
+            f"[목표가 도달] {name} · {b['edition']} {b['ml']}mL · {n['total']:,}원 (목표 {n['target']:,}원) · {n['seller']}"
+        )
+
+
 def main():
-    from .adapters import barcodes
+    from .adapters import barcodes, rates
     from .adapters.market import storefronts
     from .adapters.offers import parse_offers
     from .adapters.releases import COUNTRIES
@@ -188,8 +212,13 @@ def main():
     parser.add_argument("--rare", action="store_true", help="해외 한정판과 현지 제품 표시")
     parser.add_argument("--country", choices=COUNTRIES, help="해외 탐색에서 판매 국가 선택")
     parser.add_argument("--gtin", type=barcodes.normalize, help="바코드 번호로 등록된 병입판 검색")
+    parser.add_argument(
+        "--open-facts", action="store_true", help="선택한 바코드를 Open Food Facts 공개 DB에서 조회"
+    )
     parser.add_argument("--fx", action="store_true", help="상품 조회 없이 환율만 갱신")
+    parser.add_argument("--fx-trend", action="store_true", help="30일 전 환율과 현재 환율 비교")
     parser.add_argument("--refresh", action="store_true", help="고정된 공개 상품과 환율 조회")
+    parser.add_argument("--check-watches", action="store_true", help="로컬 DB의 목표가 도달 여부만 점검")
     parser.add_argument(
         "--seller",
         choices=sorted({seller for stores in storefronts().values() for seller in stores}),
@@ -203,6 +232,8 @@ def main():
     args = parser.parse_args()
     if not 0 < args.budget <= 10**10 or not 0 <= args.port <= 65535:
         parser.error("예산과 포트를 확인하세요.")
+    if args.open_facts and not args.gtin:
+        parser.error("--open-facts는 --gtin과 함께 사용하세요.")
     if not any(
         (
             args.ui,
@@ -213,20 +244,23 @@ def main():
             args.rare,
             args.country,
             args.gtin,
+            args.open_facts,
             args.fx,
+            args.fx_trend,
+            args.check_watches,
             args.price_order,
             args.db,
             args.seller,
         )
     ):
         return demo(args.budget)
-    store = Store(args.db or (default_db() if args.ui else ":memory:"))
+    store = Store(args.db or (default_db() if (args.ui or args.check_watches) else ":memory:"))
     try:
         session = Session(store)
         session.initial_budget = args.budget
         if args.journal:
             session.load(args.journal)
-        if args.refresh:
+        if args.refresh or args.check_watches:
             session.update()
         elif args.fx:
             session.update_rates()
@@ -236,6 +270,28 @@ def main():
                 session.errors.extend(errors)
             except OSError:
                 parser.error("견적 파일을 읽을 수 없습니다.")
+        if args.open_facts:
+            info = barcodes.lookup_open_facts(args.gtin)
+            if info["found"]:
+                size = f" · {info['ml']}mL" if info["ml"] else ""
+                abv = f" · {info['abv_tenths'] / 10:g}%" if info["abv_tenths"] else ""
+                print(
+                    f"[Open Food Facts 참고] {info['brand']} {info['name']}{size}{abv} · {info['source_url']}".strip()
+                )
+            else:
+                print(f"[Open Food Facts] 미등록 번호 · {info['source_url']}")
+        if args.fx_trend:
+            cached, _ = store.rates()
+            trend = rates.compare_history(cached)
+            print(f"[환율 {trend['days']}일 비교 · 기준 {trend['target_day']}]")
+            for row in trend["items"]:
+                print(
+                    f"  {row['code']} 현재 {row['current']}원 ({row['day']}) · 이전 {row['past']}원 ({row['past_day']}) · 변동 {row['diff']}원 ({row['pct']:+.2f}%)"
+                )
+            if not any((args.ui, args.market, args.rare, args.country, args.gtin, args.seller, args.journal)):
+                return
+        if args.check_watches:
+            return report_watches(session.view(args.budget))
         if args.ui:
             from .server import serve
 

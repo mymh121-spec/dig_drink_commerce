@@ -93,6 +93,58 @@ pub fn fetch(py: Python<'_>, url: String) -> PyResult<(u16, Vec<u8>)> {
     })
 }
 
+fn has_schema_type(value: &Value, target: &str) -> bool {
+    match &value["@type"] {
+        Value::String(s) => s == target,
+        Value::Array(items) => items.iter().any(|v| v.as_str() == Some(target)),
+        _ => false,
+    }
+}
+
+fn collect_products(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                collect_products(item, out);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(graph) = map.get("@graph") {
+                collect_products(graph, out);
+            }
+            if has_schema_type(value, "ProductGroup") {
+                if let Some(variants) = map.get("hasVariant") {
+                    let list = match variants {
+                        Value::Array(v) => v.as_slice(),
+                        _ => std::slice::from_ref(variants),
+                    };
+                    for var in list {
+                        if let Value::Object(vmap) = var {
+                            let mut merged = vmap.clone();
+                            merged
+                                .entry("@type".to_string())
+                                .or_insert_with(|| Value::String("Product".to_string()));
+                            for key in ["brand", "name"] {
+                                if !merged.contains_key(key) {
+                                    if let Some(parent_val) = map.get(key) {
+                                        merged.insert(key.to_string(), parent_val.clone());
+                                    }
+                                }
+                            }
+                            out.push(Value::Object(merged).to_string());
+                        }
+                    }
+                }
+            } else if has_schema_type(value, "Product") {
+                out.push(value.to_string());
+            } else if let Some(main) = map.get("mainEntity") {
+                collect_products(main, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 type PageData = (Vec<String>, Vec<String>, Option<usize>);
 fn extract(html: &str) -> PageData {
     let doc = Html::parse_document(html);
@@ -112,15 +164,7 @@ fn extract(html: &str) -> PageData {
         if let Some(parent) = node.parent().and_then(|p| p.value().as_element()) {
             if parent.name() == "script" && parent.attr("type") == Some("application/ld+json") {
                 if let Ok(value) = serde_json::from_str::<Value>(text) {
-                    let items = match &value {
-                        Value::Array(v) => v.as_slice(),
-                        _ => std::slice::from_ref(&value),
-                    };
-                    for item in items {
-                        if item["@type"] == "Product" {
-                            products.push(item.to_string());
-                        }
-                    }
+                    collect_products(&value, &mut products);
                 }
                 continue;
             }
@@ -157,5 +201,17 @@ mod tests {
         assert_eq!(lines, ["A", "B & C"]);
         assert_eq!(heading, Some(1));
         assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn unwrap_graph_and_product_group_variants() {
+        let (_, items, _) = extract(
+            r#"<script type="application/ld+json">{"@graph":[{"@type":["Product","IndividualProduct"],"name":"Single"},{"@type":"ProductGroup","brand":"Distillery","hasVariant":[{"name":"50mL","gtin13":"5010327000176"},{"@type":"Product","name":"700mL"}]}]}</script>"#,
+        );
+        assert_eq!(items.len(), 3);
+        let v1: Value = serde_json::from_str(&items[1]).unwrap();
+        assert_eq!(v1["@type"], "Product");
+        assert_eq!(v1["brand"], "Distillery");
+        assert_eq!(v1["name"], "50mL");
     }
 }

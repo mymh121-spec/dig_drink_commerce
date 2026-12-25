@@ -110,6 +110,14 @@ class MatchingTests(unittest.TestCase):
             market.listing_key(korean.LISTINGS[korean.KIHYA][0].url),
             market.listing_key(korean.LISTINGS[korean.KIHYA][1].url),
         )
+        # Default :443 port and password-only userinfo must not bypass URL checks.
+        with_port = market.storefronts()[x][korean.KIHYA].replace(
+            "https://m.kihya.com", "https://m.kihya.com:443"
+        )
+        with self.assertRaisesRegex(ValueError, "규격 불일치"):
+            parse_row(quote(y, url=with_port))
+        with self.assertRaisesRegex(ValueError, "url"):
+            parse_row(quote(BASE, url="https://:secret@example.org/quote"))
 
     def test_legacy_mismatch_cannot_alert_or_set_a_minimum(self):
         wrong = replace(

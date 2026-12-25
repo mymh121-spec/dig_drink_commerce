@@ -188,9 +188,9 @@ def read(listing, page, today):
     else:
         spec, shipping, sold_out = _damhwa(listing, text, price, offer)
     bottle = listing.bottle
-    if not re.search(rf"용량\s*{bottle.ml}\s*ml\b", spec, re.IGNORECASE) or not re.search(
-        rf"도수\s*{bottle.abv_tenths // 10}(?:\.0+)?\s*%", spec
-    ):
+    abv = re.escape(f"{bottle.abv_tenths / 10:g}")
+    abv_pattern = rf"도수\s*{abv}(?:\.0+)?\s*%" if bottle.abv_tenths % 10 == 0 else rf"도수\s*{abv}0*\s*%"
+    if not re.search(rf"용량\s*{bottle.ml}\s*ml\b", spec, re.IGNORECASE) or not re.search(abv_pattern, spec):
         raise ValueError("규격 변경")
     stock = {"InStock": True, "OutOfStock": False, "SoldOut": False}.get(
         str(offer.get("availability")).split("/")[-1]

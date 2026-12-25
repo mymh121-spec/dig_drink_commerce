@@ -12,7 +12,7 @@ from functools import lru_cache
 from html.parser import HTMLParser
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 from urllib.response import addinfourl
 
 from .. import engine
@@ -101,6 +101,39 @@ def urlopen(url, *, timeout):
     return addinfourl(io.BytesIO(raw), {}, url, status)
 
 
+def _has_schema_type(obj, target):
+    kind = obj.get("@type")
+    return kind == target or (isinstance(kind, list) and target in kind)
+
+
+def _collect_products(value, out):
+    if isinstance(value, list):
+        for item in value:
+            _collect_products(item, out)
+    elif isinstance(value, dict):
+        if "@graph" in value:
+            _collect_products(value["@graph"], out)
+        if _has_schema_type(value, "ProductGroup"):
+            variants = value.get("hasVariant")
+            for var in variants if isinstance(variants, list) else [variants]:
+                if isinstance(var, dict):
+                    merged = dict(var)
+                    merged.setdefault("@type", "Product")
+                    for field in ("brand", "name"):
+                        if field not in merged and field in value:
+                            merged[field] = value[field]
+                    out.append(merged)
+        elif _has_schema_type(value, "Product"):
+            out.append(value)
+        elif "mainEntity" in value:
+            _collect_products(value["mainEntity"], out)
+
+
+def _abv_regex(abv_tenths):
+    text = re.escape(f"{abv_tenths / 10:g}")
+    return rf"도수\s*{text}(?:\.0+)?\s*%" if abv_tenths % 10 == 0 else rf"도수\s*{text}0*\s*%"
+
+
 class Page(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -139,9 +172,7 @@ class Page(HTMLParser):
                 obj = json.loads(data)
             except ValueError:
                 return
-            for item in obj if isinstance(obj, list) else [obj]:
-                if isinstance(item, dict) and item.get("@type") == "Product":
-                    self.products.append(item)
+            _collect_products(obj, self.products)
         if not self._ignore_depth and data.strip():
             self.lines.append(" ".join(data.split()))
 
@@ -164,8 +195,8 @@ def read_daily(index, html, today):
         raise ValueError("금액 확인 필요")
     bottle = BOTTLES[index]
     details = " ".join(lines[pos : pos + 140]).lower()
-    if not re.search(r"용량\s*700\s*ml\b", details) or not re.search(
-        rf"도수\s*{bottle.abv_tenths // 10}(?:\.0)?\s*%", details
+    if not re.search(rf"용량\s*{bottle.ml}\s*ml\b", details) or not re.search(
+        _abv_regex(bottle.abv_tenths), details
     ):
         raise ValueError("규격 확인 필요")
     if not re.search(rf"(?<![\d,]){amount:,}\s*원", " ".join(lines[max(0, pos - 24) : pos])):
@@ -337,6 +368,16 @@ def storefronts():
 def listing_key(url):
     """Keep product parameters such as goodsNo and item. Ignore fragments and campaign tags."""
     parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port and not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
+        netloc = f"{host}:{port}"
+    else:
+        netloc = host or parts.netloc.lower()
     query = tuple(
         sorted(
             (k, v)
@@ -344,7 +385,7 @@ def listing_key(url):
             if not k.lower().startswith("utm_")
         )
     )
-    return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/"), query
+    return scheme, netloc, unquote(parts.path).rstrip("/"), query
 
 
 @lru_cache(maxsize=1)
@@ -382,7 +423,7 @@ def _read_overseas(shop, listing, html, today):
     if page.heading is None:
         raise ValueError("제품명 누락")
     text = " ".join(page.lines[page.heading : page.heading + 120])
-    strength = f"{bottle.abv_tenths // 10}%"
+    strength = f"{bottle.abv_tenths / 10:g}%"
     if shop == WHISKYSITE:
         currency, symbol = "EUR", "€"
         title = f"{name} 0,70 ltr {strength}"

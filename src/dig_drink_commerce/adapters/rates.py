@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from http.client import HTTPException
 from urllib.error import URLError
@@ -28,12 +28,7 @@ def _plain_rate(amount):
     return value.quantize(Decimal(1)) if value.as_tuple().exponent > 0 else value
 
 
-def _latest(codes):
-    """Frankfurter v2 covers TWD. Convert quotes per KRW to KRW per single foreign unit."""
-    with urlopen(LATEST, timeout=12) as response:
-        if response.geturl() != LATEST:
-            raise ValueError("환율 조회 주소 변경")
-        rows = json.loads(response.read(32768), parse_float=Decimal)
+def _parse_frankfurter_rows(rows, codes):
     if not isinstance(rows, list):
         raise TypeError("환율 목록 오류")
     result = {}
@@ -52,6 +47,15 @@ def _latest(codes):
         ):
             result[code] = {"krw_per_unit": format(Decimal(1) / rate, "f"), "rate_date": row.get("date")}
     return result
+
+
+def _latest(codes):
+    """Frankfurter v2 covers TWD. Convert quotes per KRW to KRW per single foreign unit."""
+    with urlopen(LATEST, timeout=12) as response:
+        if response.geturl() != LATEST:
+            raise ValueError("환율 조회 주소 변경")
+        rows = json.loads(response.read(32768), parse_float=Decimal)
+    return _parse_frankfurter_rows(rows, codes)
 
 
 def refresh(today=None):
@@ -129,3 +133,56 @@ def apply_rate(offer, rates, failed=()):
             else ""
         ),
     )
+
+
+def compare_history(cached=None, days=30, today=None):
+    """Compare current KRW rates against Frankfurter v2 historical rates without login."""
+    if type(days) is not int or not 1 <= days <= 365:
+        raise ValueError("비교 기간을 확인하세요.")
+    today = today or date.today()
+    current = dict(cached or {})
+    if not current or any(not 0 <= (today - r.day).days <= 7 for r in current.values()):
+        refreshed = refresh(today)
+        if refreshed:
+            current.update(refreshed)
+    target = (today - timedelta(days=days)).isoformat()
+    url = f"{LATEST}&date={target}"
+    try:
+        with urlopen(url, timeout=12) as response:
+            if response.geturl() != url:
+                raise ValueError("환율 조회 주소 변경")
+            rows = json.loads(response.read(32768), parse_float=Decimal)
+        past = _parse_frankfurter_rows(rows, CODES)
+    except (HTTPException, URLError, OSError, UnicodeError, ValueError, TypeError, InvalidOperation):
+        raise ValueError("환율 추이를 조회할 수 없습니다. 잠시 뒤 다시 시도하세요.") from None
+    items = []
+    for code in CODES:
+        cur = current.get(code)
+        old_entry = past.get(code)
+        if not cur or not old_entry:
+            continue
+        try:
+            old_day = date.fromisoformat(old_entry["rate_date"])
+            old_rate = _plain_rate(old_entry["krw_per_unit"])
+            if old_rate <= 0:
+                continue
+        except (KeyError, ValueError, TypeError, InvalidOperation):
+            continue
+        diff = _plain_rate(abs(cur.rate - old_rate))
+        signed = -diff if cur.rate < old_rate else diff
+        pct = float(((cur.rate - old_rate) * Decimal(100) / old_rate).quantize(Decimal("0.01")))
+        items.append(
+            {
+                "code": code,
+                "current": str(cur.rate),
+                "day": cur.day.isoformat(),
+                "source": cur.source,
+                "past": str(old_rate),
+                "past_day": old_day.isoformat(),
+                "diff": ("+" if signed > 0 else "") + str(signed),
+                "pct": pct,
+            }
+        )
+    if not items:
+        raise ValueError("환율 추이를 조회할 수 없습니다. 잠시 뒤 다시 시도하세요.")
+    return {"days": days, "target_day": target, "items": items}

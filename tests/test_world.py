@@ -270,3 +270,25 @@ class WorldTests(unittest.TestCase):
         for field in ["shipping", "extras_krw", "korea_delivery_or_pickup", "available"]:
             incomplete = parse_row({**fields, field: None})
             self.assertIsNone(evaluate(r.bottle, incomplete, 1500000).total_krw)
+
+    def test_fx_30day_public_history_comparison(self):
+        current = {
+            "USD": rates.Rate(Decimal(1430), TODAY, "Frankfurter"),
+            "EUR": rates.Rate(Decimal(1500), TODAY, "Frankfurter"),
+        }
+        past_day = (TODAY - timedelta(days=30)).isoformat()
+        raw_json = (
+            f'[{{"base":"KRW","quote":"USD","date":"{past_day}","rate":0.0007142857142857143}},'
+            f'{{"base":"KRW","quote":"EUR","date":"{past_day}","rate":0.0006666666666666666}}]'
+        )
+        target_url = f"{rates.LATEST}&date={past_day}"
+        response = addinfourl(BytesIO(raw_json.encode()), {}, target_url, 200)
+        with (
+            patch.object(rates, "urlopen", return_value=response),
+            patch.object(rates, "refresh", return_value={}),
+        ):
+            trend = rates.compare_history(current, days=30, today=TODAY)
+        by_code = {x["code"]: x for x in trend["items"]}
+        self.assertEqual((by_code["USD"]["past"], by_code["USD"]["diff"]), ("1400", "+30"))
+        self.assertGreater(by_code["USD"]["pct"], 2.0)
+        self.assertEqual((by_code["EUR"]["diff"], by_code["EUR"]["pct"]), ("0", 0.0))

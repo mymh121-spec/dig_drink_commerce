@@ -46,7 +46,7 @@ function closeModal() {
 $("close").onclick = closeModal;
 async function call(op = "view", body = {}) {
   if (busy) return false;
-  const budget = Number($("budget").value);
+  const budget = body.budget ?? Number($("budget").value);
   if (data && (!Number.isInteger(budget) || budget < 1 || budget > 1e10)) {
     error("한 병 예산을 확인하세요.");
     return false;
@@ -162,7 +162,7 @@ function render() {
         const r = data.rates[code];
         return `<span><b>${esc(code)} ${fmt(r.rate)}원${r.failed ? " (참고용)" : ""}</b>${esc(r.source)} · ${esc(r.day)}</span>`;
       })
-      .join("") || `갱신 시 국내 9건 · 해외 ${data.overseas_count}건 · 환율 ${data.currencies.length}종 조회`;
+      .join("") || `갱신 시 국내 ${data.domestic_count ?? 9}건 · 해외 ${data.overseas_count}건 · 환율 ${data.currencies.length}종 조회`;
   if ($("seller").options.length === 1) {
     const names = new Set(data.items.flatMap((p) => p.bottles.flatMap((b) => Object.keys(b.stores))));
     for (const name of names) $("seller").add(new Option(name, name));
@@ -179,7 +179,7 @@ function render() {
   document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
   let rows =
     tab === "pick"
-      ? data.picks.map(product)
+      ? data.picks.map(product).filter(Boolean)
       : data.items.filter(
           (p) =>
             tab === "all" ||
@@ -239,6 +239,17 @@ function art(i) {
   const color = ["#ac5a29", "#245640", "#653c32"][i % 3];
   return `<div class="art ${["", "alt", "cool"][i % 3]}"><svg viewBox="0 0 72 130" aria-hidden="true"><ellipse cx="37" cy="120" rx="29" ry="5" fill="#241200" opacity=".13"/><path d="M28 11h16v26Q44 42 55 47Q61 50 61 60V112Q61 120 53 120H19Q11 120 11 112V60Q11 50 17 47Q28 42 28 37Z" fill="${color}" stroke="#352b20" stroke-width="1.6"/><rect x="26" y="5" width="20" height="16" rx="2" fill="#302d21"/><path d="M27 14h18M14 109H58" stroke="#f0cb7d" stroke-width="2"/><path d="M32 23V38Q32 45 22 49Q17 53 17 61V103" fill="none" stroke="#fff" opacity=".3" stroke-width="3"/><path d="M12 64L36 58 60 64V98L36 103 12 98Z" fill="#fff4d8"/><circle cx="36" cy="75" r="8" fill="${color}"/><path d="M21 88H51M26 93H46" stroke="#897344" stroke-width="2"/></svg></div>`;
 }
+function allowanceLine(a) {
+  if (!a) return "";
+  if (a.after_tax_krw != null) {
+    return a.after_tax_krw < 0
+      ? `${a.ceiling_kind} ${won(a.ceiling_krw)} 기준 · 최소 주세 등 약 ${won(a.min_tax_krw)} 반영 시 무료 배송이어도 ${won(Math.abs(a.after_tax_krw))} 초과`
+      : `${a.ceiling_kind} ${won(a.ceiling_krw)} 기준 · 최소 주세 등 약 ${won(a.min_tax_krw)} 제외 운임·대행료 여유 약 ${won(a.after_tax_krw)}`;
+  }
+  return a.gross_krw < 0
+    ? `${a.ceiling_kind} ${won(a.ceiling_krw)} 기준 · 상품가만으로 ${won(Math.abs(a.gross_krw))} 초과`
+    : `${a.ceiling_kind} ${won(a.ceiling_krw)} 기준 · 운임·세금·수수료 총 여유 ${won(a.gross_krw)}`;
+}
 function priceRow(r, i) {
   const original = r.currency === "KRW" ? won(r.price) : fmt(r.price) + " " + r.currency;
   const status = r.source === "가상" && r.total_krw != null ? "가상 견적" : r.status;
@@ -256,7 +267,7 @@ function priceRow(r, i) {
   ];
   return `<details class="prices"><summary><div><b>${esc(r.seller)} · ${esc(r.region)}</b><small>${esc(r.method)} · ${esc(r.source)} · ${esc(r.checked_at ? r.checked_at.slice(0, 16).replace("T", " ") : r.observed)}</small></div>${badge(status, status === "예산 이내" ? "" : status === "예산 초과" ? "warn" : "dim")}<div class="money"><strong>${esc(amount)} ﹀</strong><small>${esc(subtype)}</small></div></summary>
  <div class="cost"><div class="tiles">${tiles.map(([k, v]) => `<div><small>${k}</small>${esc(v)}</div>`).join("")}</div>
- ${r.tax ? taxSummary(r.tax) : ""}<p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
+ ${r.tax ? taxSummary(r.tax) : ""}${r.allowance ? `<p class="allowance">${esc(allowanceLine(r.allowance))} (참고 역산)</p>` : ""}<p>${esc(r.note)}</p><small>${esc(r.rate_source)} ${esc(r.rate_day)} · ${r.available === false ? "품절" : r.available ? "재고 확인" : "재고 미확인"} · ${r.korea_delivery_or_pickup === false ? "수령 불가" : r.korea_delivery_or_pickup ? "수령 가능" : "수령 미확인"} · 유효기간 ${r.valid_days}일</small>
  ${r.gtin ? `<small>GTIN ${esc(r.gtin)}${r.gtin.startsWith("0") ? "" : " · 포장 단위 확인 필요"}</small>` : ""}
  <div class="row">${link(r.url, "판매처에서 확인")}${deliveryLink(r)}${r.method === "현지 문의" || (r.gtin && !r.gtin.startsWith("0")) ? "" : `<button data-quote="${i}">${action}</button>`}</div></div></details>`;
 }
@@ -304,6 +315,17 @@ function channelSummary(rows) {
   return `<div class="channel"><b>${verdict}</b>${badge(sample ? "가상 견적" : "한 병 예상 총액")}
   <small>국내 · ${esc(local.seller)} ${won(local.total_krw)} &nbsp; / &nbsp; 직구 · ${esc(overseas.seller)} ${won(overseas.total_krw)}</small></div>`;
 }
+function allowanceSummary(rows) {
+  if (rows.some((r) => r.comparable && ["직배송", "배대지"].includes(r.method))) return "";
+  const candidate = rows
+    .filter((r) => r.allowance)
+    .sort((a, b) => a.allowance.sticker_krw - b.allowance.sticker_krw)[0];
+  if (!candidate) return "";
+  const a = candidate.allowance;
+  const over = (a.after_tax_krw ?? a.gross_krw) < 0;
+  return `<div class="allowanceBox"><b>손익분기 역산 · ${esc(candidate.seller)} 상품가 약 ${won(a.sticker_krw)}</b>${badge(over ? "기준 상한 초과" : "참고 역산", over ? "warn" : "dim")}
+    <small>${esc(allowanceLine(a))} · 수령 조건과 실제 운임 확인 전에는 알림에서 제외합니다.</small></div>`;
+}
 function releaseSummary(r) {
   if (!r) return "";
   return `<section class="release"><b>${esc(r.market)} · ${esc(r.route)} · ${esc(r.kind)}${r.outturn ? " · " + r.outturn + "병 한정" : ""}</b> &nbsp;
@@ -343,6 +365,7 @@ function detail() {
  ${barcodeInfo(bottle)}
  ${minimumSummary(bottle.rows)}
  ${channelSummary(bottle.rows)}
+ ${allowanceSummary(bottle.rows)}
  ${bottle.rows.map(priceRow).join("") || (Object.keys(bottle.stores).length ? "<p>가격·환율 갱신을 누르면 판매가와 재고를 조회합니다.</p>" : "<p>저장한 견적이 없습니다.</p>")}
  <p class="hint">${bottle.rows.some((r) => r.method === "국내 택배") ? "국내 택배는 일반 지역 한 병 기준입니다. 제주·도서산간 추가 요금은 별도로 확인하세요." : "가격을 눌러 세부 비용을 확인하세요. 매장 미선택 픽업과 배송 미확인 상품은 총액을 보류합니다."}</p>
  <section class="watch"><div class="subhead"><h3>${bottle.target ? `목표 ${won(bottle.target)} · ${bottle.triggered ? "알림 완료" : "대기 중"}` : "관심 제품으로 저장"}</h3>
@@ -455,7 +478,8 @@ $("bell").onclick = () => {
     data.notices
       .map((n) => {
         const b = JSON.parse(n.spec);
-        return `<div class="record"><b>${esc(product(b.catalog_id).name)} · ${won(n.total)}</b><p>${esc(label(b))}</p><p>목표 ${won(n.target)} · ${esc(n.seller)}</p><button data-read="${n.id}">확인</button></div>`;
+        const title = product(b.catalog_id)?.name || b.catalog_id;
+        return `<div class="record"><b>${esc(title)} · ${won(n.total)}</b><p>${esc(label(b))}</p><p>목표 ${won(n.target)} · ${esc(n.seller)}</p><button data-read="${n.id}">확인</button></div>`;
       })
       .join("") || "확인할 알림이 없습니다.",
   );
@@ -528,14 +552,17 @@ function specData(d) {
     vintage: d.vintage.trim(),
   };
 }
-function offerForm(r = {}) {
+function offerForm(r = {}, specOverride = null) {
   const yn = ["미확인", "예", "아니요"];
   const flag = (x) => (x === "예" ? true : x === "아니요" ? false : null);
+  const ynLabel = (v) => (v === true ? "예" : v === false ? "아니요" : "미확인");
+  const manualEdit = r.source === "직접 입력";
+  const nowDay = typeof todayISO === "function" ? todayISO() : data.day;
   form(
     "한 병 견적 · " + current.name,
     (r.source === "해외 공개 페이지" ? r.note + " " : "") +
       "모르는 비용은 비우고 무료일 때만 0을 적으세요. 해외 견적은 현지 세금·내륙 운임을 상품가에, 국제 운임·보험료는 배송비에 입력하세요. 배대지는 주류 취급과 한국 수령이 가능한지 먼저 확인하세요.",
-    specFields(bottle) +
+    specFields(specOverride || bottle) +
       input("gtin", "바코드 (선택)", r.gtin?.startsWith("0") ? r.gtin : "", 'inputmode="numeric" maxlength="40"') +
       input("seller", "판매처", r.seller, "required") +
       input("region", "지점 또는 배송 지역", r.region === "매장 미선택" || r.method === "현지 판매" ? "" : r.region, "required") +
@@ -550,13 +577,13 @@ function offerForm(r = {}) {
         r.rate_source === "수동" ? r.krw_per_unit : "",
         decimal,
       ) +
-      input("observed", "가격 확인일", data.day, 'type="date" required') +
-      input("valid_days", "가격 유효 일수 (0~30)", 7, 'type="number" min="0" max="30" required') +
-      input("note", "비용 출처 · 메모", r.source === "직접 입력" ? r.note : "") +
-      dropdown("available", "재고 있음", yn) +
-      dropdown("korea_delivery_or_pickup", "배송 또는 픽업 가능", yn) +
+      input("observed", "가격 확인일", manualEdit && r.observed ? r.observed : nowDay, 'type="date" required') +
+      input("valid_days", "가격 유효 일수 (0~30)", manualEdit ? (r.valid_days ?? 7) : 7, 'type="number" min="0" max="30" required') +
+      input("note", "비용 출처 · 메모", manualEdit ? r.note : "") +
+      dropdown("available", "재고 있음", yn, manualEdit ? ynLabel(r.available) : "미확인") +
+      dropdown("korea_delivery_or_pickup", "배송 또는 픽업 가능", yn, manualEdit ? ynLabel(r.korea_delivery_or_pickup) : "미확인") +
       taxFields(r) +
-      '<label class="wide"><input name="confirmed" type="checkbox"> 출시판과 제품 규격을 모두 확인함</label>',
+      `<label class="wide"><input name="confirmed" type="checkbox" ${manualEdit && r.confirmed ? "checked" : ""}> 출시판과 제품 규격을 모두 확인함</label>`,
     (d) => ({
       op: "save",
       row: {

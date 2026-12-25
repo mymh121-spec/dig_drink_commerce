@@ -215,7 +215,13 @@ class NativeParity(unittest.TestCase):
     def test_parsing_and_blocked_requests(self):
         doc = """<title>가격</title><h1>시음 &amp; 비교</h1><svg><svg>inner</svg>ignored</svg>
             <noscript><style>.a{}</style>still ignored</noscript><div> 700ml </div>
-            <script type="application/ld+json">[{"@type":"Product","name":"솔송주"}]</script>"""
+            <script type="application/ld+json">{"@graph":[
+              {"@type":["Product","IndividualProduct"],"name":"솔송주"},
+              {"@type":"ProductGroup","brand":"Glenfiddich","hasVariant":[
+                {"name":"50mL","offers":{"price":7000}},
+                {"@type":"Product","name":"700mL","offers":{"price":90000}}
+              ]}
+            ]}</script>"""
 
         def run():
             p = market.Page()

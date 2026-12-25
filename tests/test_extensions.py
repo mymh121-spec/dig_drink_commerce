@@ -150,6 +150,37 @@ class TaxTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             customs.estimate(missing)
 
+    def test_breakeven_allowance_and_tariff_guide(self):
+        self.assertIn("2208.30", customs.TARIFF_GUIDE["위스키"]["hs"])
+        self.assertIn("2208.50", customs.TARIFF_GUIDE["진"]["hs"])
+        # $140 bottle at 1,400 KRW/USD = 196,000 KRW (<= $150 relief: 93.6% liquor+edu tax = 183,456 KRW).
+        under = customs.breakeven_allowance(196000, 700, "위스키", 300000, "한 병 예산", Decimal(1400))
+        self.assertTrue(under["relief"])
+        self.assertEqual(under["min_tax_krw"], 183456)
+        self.assertEqual(under["after_tax_krw"], 300000 - 196000 - 183456)
+        no_fx = customs.breakeven_allowance(196000, 700, "위스키", 300000, "국내 최저가", None)
+        self.assertIsNone(no_fx["min_tax_krw"])
+        self.assertEqual(no_fx["gross_krw"], 104000)
+
+        store = Store()
+        self.addCleanup(store.close)
+        s = Session(store)
+        store.set_rates(
+            {
+                "EUR": rates.Rate(Decimal(1500), TODAY, "Frankfurter"),
+                "USD": rates.Rate(Decimal(1400), TODAY, "Frankfurter"),
+            }
+        )
+        live = OverseasTests().read()
+        store.save([live])
+        state = s.view(300000)
+        self.assertEqual(state["domestic_count"], 9)
+        self.assertIn("위스키", state["tariffs"])
+        item = next(p for p in state["items"] if p["id"] == live.bottle.catalog_id)
+        overseas_row = next(r for r in item["bottles"][0]["rows"] if r["source"] == "해외 공개 페이지")
+        self.assertIsNotNone(overseas_row["allowance"])
+        self.assertEqual(overseas_row["allowance"]["ceiling_kind"], "한 병 예산")
+
 
 class OverseasTests(unittest.TestCase):
     def read(self, shop=market.WHISKYSITE, detail="", change=None):
@@ -350,3 +381,64 @@ class LLMTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "포트"),
         ):
             freellmapi.handle(QUERY)
+
+    def test_server_endpoints_and_watch_cli_report(self):
+        import io
+        import re
+        from contextlib import redirect_stdout
+        from http.client import HTTPConnection
+
+        from dig_drink_commerce.__main__ import report_watches
+        from dig_drink_commerce.adapters import barcodes
+        from dig_drink_commerce.server import make_server
+
+        store = Store()
+        self.addCleanup(store.close)
+        session = Session(store)
+        with make_server(session) as server:
+            self.assertTrue(server.daemon_threads)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            host = f"127.0.0.1:{server.server_port}"
+            try:
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                conn.request("GET", "/", headers={"Host": host})
+                res = conn.getresponse()
+                html = res.read().decode()
+                self.assertIn("media-src 'self' blob:", res.getheader("Content-Security-Policy"))
+                token = re.search(r'<meta name="session" content="([0-9a-f]+)"', html)[1]
+
+                headers = {
+                    "Host": host,
+                    "Origin": "http://" + host,
+                    "X-Session": token,
+                    "Content-Type": "application/json",
+                }
+                with patch.object(
+                    barcodes,
+                    "lookup_open_facts",
+                    return_value={"gtin": "05010327000176", "found": True, "name": "Glenfiddich 12"},
+                ):
+                    conn.request(
+                        "POST", "/api", json.dumps({"op": "open_facts", "gtin": "5010327000176"}), headers
+                    )
+                    facts = json.loads(conn.getresponse().read())
+                    self.assertTrue(facts["found"])
+
+                with patch.object(
+                    rates,
+                    "compare_history",
+                    return_value={"days": 30, "target_day": "2026-11-25", "items": []},
+                ):
+                    conn.request("POST", "/api", json.dumps({"op": "fx_trend"}), headers)
+                    trend = json.loads(conn.getresponse().read())
+                    self.assertEqual(trend["days"], 30)
+                conn.close()
+            finally:
+                server.shutdown()
+                thread.join()
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            report_watches(session.view(150000))
+        self.assertIn("새 목표가 알림 없음", out.getvalue())

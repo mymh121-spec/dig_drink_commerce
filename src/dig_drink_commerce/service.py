@@ -7,7 +7,7 @@ from dataclasses import asdict, replace
 from datetime import date, datetime
 
 from . import engine
-from .adapters import barcodes, market, rates
+from .adapters import barcodes, customs, market, rates
 from .adapters.drink import Journal, catalog, example
 from .adapters.offers import parse_offers, parse_row
 from .adapters.releases import COUNTRIES, RELEASES
@@ -161,13 +161,24 @@ class Session:
         live = local + foreign
         self.errors = errors + warnings
         self.update_rates(refreshed)
+        existing = self.store.offers()
+        live_urls = {(l.source, l.seller, l.url) for l in live}
+        live_exact = {(l.url, l.region) for l in live}
+        obsolete = [
+            r
+            for r in existing
+            if r.source in ("공개 페이지", "해외 공개 페이지")
+            and (r.source, r.seller, r.url) in live_urls
+            and (r.url, r.region) not in live_exact
+        ]
         stale = [
             replace(r, blocked="조회 실패 · 이전 참고가")
-            for r in self.store.offers()
+            for r in existing
             if r.source in ("공개 페이지", "해외 공개 페이지")
-            and (r.url, r.region) not in {(l.url, l.region) for l in live}
+            and (r.source, r.seller, r.url) not in live_urls
+            and r.blocked != "조회 실패 · 이전 참고가"
         ]
-        self.store.save([*stale, *live])
+        self.store.save([*stale, *live], remove=obsolete)
         counts = " · ".join(
             f"{name} {sum(r.seller == name for r in local)}건" for name in ("데일리샷", "키햐", "술담화")
         )
@@ -304,6 +315,10 @@ class Session:
         ]
         links = market.storefronts()
         fx, failed = self.store.rates()
+        usd = fx.get("USD")
+        usd_rate = (
+            usd.rate if usd and "USD" not in failed and 0 <= (date.today() - usd.day).days <= 7 else None
+        )
         specs = list(dict.fromkeys([*links, *(q.bottle for q in quotes), *saved_specs, *index.by_bottle]))
         by_product = {}
         for spec in specs:
@@ -315,6 +330,32 @@ class Session:
             for b in by_product.get(pid, []):
                 rows = [_price_row(quotes[i], results[i], failed) for i in grouped.get(b, [])]
                 rows.sort(key=lambda x: (not x["comparable"], x["source"] == "가상", x["total_krw"] or 0))
+                local_min = next(
+                    (
+                        r["total_krw"]
+                        for r in rows
+                        if r["comparable"] and r["currency"] == "KRW" and r["method"] in ("픽업", "국내 택배")
+                    ),
+                    None,
+                )
+                ceiling_krw = local_min if local_min is not None else budget
+                ceiling_kind = "국내 최저가" if local_min is not None else "한 병 예산"
+                for r in rows:
+                    if (
+                        b.bottles == 1
+                        and r["total_krw"] is None
+                        and r["price_krw"] is not None
+                        and not r["blocked"]
+                        and r["available"] is not False
+                        and r["korea_delivery_or_pickup"] is not False
+                        and r["method"] in ("직배송", "배대지", "현지 판매")
+                        and r["source"] != "참고 자료"
+                    ):
+                        r["allowance"] = customs.breakeven_allowance(
+                            r["price_krw"], b.ml, product.category, ceiling_krw, ceiling_kind, usd_rate
+                        )
+                    else:
+                        r["allowance"] = None
                 if release and b == release.bottle:
                     special = release.summary(rows)
                 bottles.append(
@@ -359,7 +400,9 @@ class Session:
             "engine": engine.backend(),
             "markets": COUNTRIES,
             "currencies": rates.CODES,
+            "domestic_count": len(market.DOMESTIC) + sum(map(len, market.korean.LISTINGS.values())),
             "overseas_count": sum(map(len, market.LISTINGS.values())),
+            "tariffs": customs.TARIFF_GUIDE,
             "budget": budget,
             "day": date.today().isoformat(),
             "items": items,

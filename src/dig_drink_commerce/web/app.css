@@ -710,6 +710,56 @@ form .solid,
   color: #a44123;
   margin: 10px 0 0;
 }
+.allowanceBox {
+  background: #f6f3e8;
+  border: 1px dashed #cbbfa5;
+  border-radius: 12px;
+  padding: 12px 15px;
+  margin-bottom: 12px;
+}
+.allowanceBox small {
+  display: block;
+  margin-top: 4px;
+}
+.allowance {
+  color: var(--copper);
+  font-size: 13px;
+  margin: 8px 0 4px;
+}
+.presetRow {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.presetRow button.preset {
+  margin-top: 0;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+#cameraBox {
+  margin: 10px 0;
+  text-align: right;
+}
+#cameraVideo {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  border-radius: 10px;
+  background: #1a1f1d;
+  object-fit: cover;
+}
+.openFactsBox button {
+  width: auto !important;
+  display: inline-block !important;
+}
+.fxTrendRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
 @media (max-width: 900px) {
   .lead {
     display: block;

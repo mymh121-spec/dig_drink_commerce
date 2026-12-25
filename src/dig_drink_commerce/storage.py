@@ -83,11 +83,17 @@ class Store:
     def close(self):
         self.db.close()
 
-    def save(self, offers):
+    def _offer_id(self, row):
+        return encode([key(row.bottle), row.seller, row.region, row.method, row.url, row.source])
+
+    def save(self, offers, remove=()):
         with self.db:
+            for old in remove:
+                self.db.execute("DELETE FROM offers WHERE identity=?", (self._offer_id(old),))
             for row in offers:
-                identity = encode([key(row.bottle), row.seller, row.region, row.method, row.url, row.source])
-                self.db.execute("INSERT OR REPLACE INTO offers VALUES (?,?)", (identity, encode(asdict(row))))
+                self.db.execute(
+                    "INSERT OR REPLACE INTO offers VALUES (?,?)", (self._offer_id(row), encode(asdict(row)))
+                )
 
     def offers(self):
         return [unpack(row[0]) for row in self.db.execute("SELECT data FROM offers ORDER BY rowid")]
@@ -235,9 +241,12 @@ class Store:
 
     def feedback(self):
         result = []
+        products = catalog()
         for row in self.entries():
             spec = json.loads(row["spec"])
-            p = catalog()[spec["catalog_id"]]
+            p = products.get(spec["catalog_id"])
+            if p is None:
+                continue
             body = f"선호 {row['liked'] or '없음'} / 아쉬움 {row['disliked'] or '없음'}"
             record = Tasting(
                 Note(row["day"], p.name, body, spec["edition"]), "직접 시음", key=p.key, note_id=row["id"]

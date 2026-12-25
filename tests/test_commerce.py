@@ -228,6 +228,20 @@ class HistoryTests(unittest.TestCase):
             self.s.update()
         self.store.watch(row.bottle, 150000)
         self.assertFalse(self.s.view(150000)["notices"])
+        # Obsolete branch row for the same public URL is pruned instead of piling up forever.
+        self.assertEqual([r.region for r in self.store.offers()], ["새 지점"])
+
+    def test_unknown_catalog_id_in_legacy_db_does_not_crash_view(self):
+        self.store.db.execute(
+            "INSERT INTO tastings(spec,day,liked,disliked) VALUES(?,?,?,?)",
+            (
+                '{"abv_tenths":400,"batch":"","bottles":1,"cask":"","catalog_id":"removed-id","edition":"Old","ml":700,"vintage":""}',
+                DAY,
+                "바닐라",
+                "",
+            ),
+        )
+        self.assertIn("items", self.s.view(150000))
 
     def test_previous_rows_survive_empty_import_error(self):
         self.s.action({"op": "offers", "data": json.dumps([fixture()])})

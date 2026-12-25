@@ -15,6 +15,52 @@ CODES = ("USD", "EUR", "GBP", "JPY", "TWD")
 SPIRITS = {"위스키", "진", "럼", "일반 증류주", "리큐르"}
 # Basic tariff option in the KCS calculator, not a preferential or guaranteed applied rate.
 BASIC = {"위스키": 30, "와인": 30}
+TARIFF_GUIDE = {
+    "위스키": {
+        "hs": "2208.30",
+        "presets": (
+            {"label": "기본 20%", "pct": "20"},
+            {"label": "계산기 30%", "pct": "30"},
+            {"label": "한·영/EU/미 FTA 0%", "pct": "0"},
+        ),
+    },
+    "진": {
+        "hs": "2208.50",
+        "presets": ({"label": "기본 20%", "pct": "20"}, {"label": "한·영/EU/미 FTA 0%", "pct": "0"}),
+    },
+    "럼": {
+        "hs": "2208.40",
+        "presets": ({"label": "기본 20%", "pct": "20"}, {"label": "협정세율 0%", "pct": "0"}),
+    },
+    "리큐르": {
+        "hs": "2208.70",
+        "presets": ({"label": "기본 20%", "pct": "20"}, {"label": "협정세율 0%", "pct": "0"}),
+    },
+    "일반 증류주": {
+        "hs": "2208.90",
+        "presets": (
+            {"label": "기본 20%", "pct": "20"},
+            {"label": "계산기 30%", "pct": "30"},
+            {"label": "협정세율 0%", "pct": "0"},
+        ),
+    },
+    "와인": {
+        "hs": "2204.21",
+        "presets": (
+            {"label": "기본 15%", "pct": "15"},
+            {"label": "계산기 30%", "pct": "30"},
+            {"label": "한·EU/미/칠레 FTA 0%", "pct": "0"},
+        ),
+    },
+    "맥주": {
+        "hs": "2203.00",
+        "presets": ({"label": "기본 30%", "pct": "30"}, {"label": "한·EU/미/영 FTA 0%", "pct": "0"}),
+    },
+    "약주": {
+        "hs": "2206.00",
+        "presets": ({"label": "기본 15%", "pct": "15"}, {"label": "기타 발효주 30%", "pct": "30"}),
+    },
+}
 
 
 def parse_rates(text):
@@ -171,3 +217,38 @@ def breakdown(job, result):
 def estimate(row):
     job = prepare(row)
     return breakdown(job, calculate([job])[0])
+
+
+def breakeven_allowance(sticker_krw, ml, category, ceiling_krw, ceiling_kind, usd_rate=None):
+    """Reference-only headroom before international freight and forwarding fees."""
+    if type(sticker_krw) is not int or sticker_krw <= 0 or type(ceiling_krw) is not int or ceiling_krw <= 0:
+        return None
+    gross = ceiling_krw - sticker_krw
+    min_tax = None
+    after_tax = None
+    relief = None
+    if usd_rate is not None and usd_rate > 0 and 0 < sticker_krw < 10**9:
+        assumed_duty = Decimal(BASIC.get(category, 20))
+        try:
+            relief, _, _, _, _, _, min_tax = _python(
+                Decimal(sticker_krw),
+                Decimal(0),
+                Decimal(1),
+                usd_rate,
+                assumed_duty,
+                ml,
+                category,
+                "personal",
+            )
+            after_tax = gross - min_tax
+        except ValueError:
+            min_tax = None
+    return {
+        "ceiling_krw": ceiling_krw,
+        "ceiling_kind": ceiling_kind,
+        "sticker_krw": sticker_krw,
+        "gross_krw": gross,
+        "min_tax_krw": min_tax,
+        "after_tax_krw": after_tax,
+        "relief": relief,
+    }

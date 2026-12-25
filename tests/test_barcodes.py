@@ -11,6 +11,8 @@ from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.response import addinfourl
 
 from dig_drink_commerce import engine
 from dig_drink_commerce.__main__ import report
@@ -243,3 +245,51 @@ class BarcodeTests(unittest.TestCase):
         for bad in ["invalid", encoded(pair), encoded(Image.new("L", (50, 50), 255))]:
             with self.assertRaises(ValueError):
                 barcodes.read_photo(bad)
+        # Transparent RGBA barcode photo must composite onto white instead of turning black.
+        gray_bar = Image.fromarray(
+            zx.write_barcode_to_image(zx.create_barcode(GLEN, zx.BarcodeFormat.EAN13), scale=4)
+        )
+        rgba = Image.new("RGBA", gray_bar.size, (0, 0, 0, 0))
+        pixels = gray_bar.load()
+        out_px = rgba.load()
+        for y in range(gray_bar.height):
+            for x in range(gray_bar.width):
+                if pixels[x, y] < 128:
+                    out_px[x, y] = (0, 0, 0, 255)
+        self.assertEqual(barcodes.read_photo(encoded(rgba)), barcodes.normalize(GLEN))
+
+    def test_open_food_facts_public_lookup_and_no_auto_confirm(self):
+        payload = {
+            "status": 1,
+            "product": {
+                "product_name": "Glenfiddich 12 Years Old",
+                "brands": "Glenfiddich, William Grant",
+                "quantity": "70 cl",
+                "alcohol_100g": 40,
+            },
+        }
+
+        def fake_open(url, timeout=6, headers=None):
+            self.assertIn("User-Agent", headers or {})
+            if GLEN in url:
+                return addinfourl(BytesIO(json.dumps(payload).encode()), {}, url, 200)
+            if "0851460002307" in url:
+                raise HTTPError(url, 404, "not found", None, None)
+            if "851460002307" in url:
+                upc_body = {"status": 1, "product": {"product_name": "WhistlePig 10", "quantity": "0.75 L"}}
+                return addinfourl(BytesIO(json.dumps(upc_body).encode()), {}, url, 200)
+            raise HTTPError(url, 404, "not found", None, None)
+
+        with patch.object(barcodes, "open_no_redirect", side_effect=fake_open) as mocked:
+            with self.assertRaisesRegex(ValueError, "포장 단위"):
+                barcodes.lookup_open_facts(PACKAGE)
+            mocked.assert_not_called()
+            found = barcodes.lookup_open_facts(GLEN)
+            self.assertEqual(
+                (found["found"], found["brand"], found["ml"], found["abv_tenths"], found["matched_id"]),
+                (True, "Glenfiddich", 700, 400, "glenfiddich-12"),
+            )
+            upc = barcodes.lookup_open_facts("851460002307")
+            self.assertEqual((upc["found"], upc["ml"]), (True, 750))
+            missing = barcodes.lookup_open_facts(LOCAL)
+            self.assertFalse(missing["found"])
