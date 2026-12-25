@@ -6,10 +6,11 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from http.client import HTTPException
 from urllib.error import URLError
-from urllib.request import urlopen
 
 from ddc_fcc_pricing import market_rates as fcc
 from ddc_fcc_pricing.offer_pricing import krw_from_amount
+
+from ._http import open_no_redirect as urlopen
 
 CODES = ("JPY", "TWD", "EUR", "USD", "GBP")
 LATEST = "https://api.frankfurter.dev/v2/rates?base=KRW&quotes=" + ",".join(CODES)
@@ -20,6 +21,11 @@ class Rate:
     rate: Decimal
     day: date
     source: str
+
+
+def _plain_rate(amount):
+    value = Decimal(amount).quantize(Decimal("0.000001")).normalize()
+    return value.quantize(Decimal(1)) if value.as_tuple().exponent > 0 else value
 
 
 def _latest(codes):
@@ -73,9 +79,7 @@ def refresh(today=None):
                         and Decimal("0.000001") <= Decimal(amount) <= Decimal(999999999)
                         and 0 <= (today - day).days <= 7
                     ):
-                        rates[code] = Rate(
-                            Decimal(amount).quantize(Decimal("0.000001")).normalize(), day, provider
-                        )
+                        rates[code] = Rate(_plain_rate(amount), day, provider)
                 except (KeyError, ValueError, InvalidOperation, TypeError):
                     continue
         except (

@@ -108,6 +108,19 @@ class EngineTests(unittest.TestCase):
         with patch.object(market, "urlopen", side_effect=AssertionError):
             self.assertEqual(Session(store).view(1000)["engine"], engine.backend())
 
+    def test_nested_ignored_html_tags_python_mode(self):
+        doc = (
+            "<title>가격</title><h1>제목</h1>"
+            "<noscript><style>hidden</style>still hidden</noscript>"
+            "<svg><svg>inner</svg>outer</svg>"
+            "<div>700ml</div>"
+        )
+        with patch.object(engine, "core", None):
+            page = market.Page()
+            page.feed(doc)
+        self.assertEqual(page.lines, ["가격", "제목", "700ml"])
+        self.assertEqual(page.heading, 1)
+
 
 @unittest.skipUnless(engine.core is not None, "requires matching Rust wheel")
 class NativeParity(unittest.TestCase):
@@ -200,7 +213,8 @@ class NativeParity(unittest.TestCase):
                 engine.core.fetch(url)
 
     def test_parsing_and_blocked_requests(self):
-        doc = """<title>가격</title><h1>시음 &amp; 비교</h1><svg>ignored</svg><div> 700ml </div>
+        doc = """<title>가격</title><h1>시음 &amp; 비교</h1><svg><svg>inner</svg>ignored</svg>
+            <noscript><style>.a{}</style>still ignored</noscript><div> 700ml </div>
             <script type="application/ld+json">[{"@type":"Product","name":"솔송주"}]</script>"""
 
         def run():

@@ -299,3 +299,18 @@ class HistoryTests(unittest.TestCase):
         self.assertFalse(Journal().suggestions(self.store.feedback()))
         with self.assertRaises(ValueError):
             self.store.taste(BOTTLES[0], DAY, "무화과", "무화과")
+
+    def test_daily_trend_not_truncated_by_same_day_rows(self):
+        yesterday = TODAY - timedelta(days=1)
+        prev = parse_row(fixture(seller="어제 매장", price="80", observed=yesterday.isoformat()))
+        # Insert the lowest price of today first, followed by 14 higher same-day quotes.
+        today_rows = [
+            parse_row(fixture(seller=f"오늘 매장 {i}", price=str(70 + i), observed=DAY)) for i in range(15)
+        ]
+        self.store.observe([prev, *today_rows], TODAY)
+        track = self.store.tracking(key(prev.bottle))
+        self.assertEqual(len(track["history"]), 12)
+        self.assertEqual(
+            track["trend"],
+            {"days": 2, "low": 135600, "high": 149600, "latest": 135600, "change": -14000},
+        )

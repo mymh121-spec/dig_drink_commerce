@@ -164,6 +164,39 @@ class WorldTests(unittest.TestCase):
         self.assertNotIn("GBP", result)
         self.assertEqual(result["TWD"].rate, 40)
         self.assertEqual(result["JPY"].rate, 10)
+        self.assertEqual(str(result["TWD"].rate), "40")
+        self.assertEqual(str(result["JPY"].rate), "10")
+
+    def test_rates_format_plain_decimal_without_scientific_notation(self):
+        payload = {
+            "USD": {"rate_date": TODAY.isoformat(), "krw_per_unit": "1400.000000"},
+            "EUR": {"rate_date": TODAY.isoformat(), "krw_per_unit": "1450.500000"},
+            "JPY": {"rate_date": TODAY.isoformat(), "krw_per_unit": "10.000000"},
+            "GBP": {"rate_date": TODAY.isoformat(), "krw_per_unit": "0.000001"},
+            "TWD": {"rate_date": TODAY.isoformat(), "krw_per_unit": "40"},
+        }
+        with (
+            patch.object(rates, "_latest", return_value=payload),
+            patch.object(rates.fcc, "frankfurter_fiat_rates", side_effect=AssertionError),
+            patch.object(rates.fcc, "fiat_rates", return_value={}),
+        ):
+            result = rates.refresh(TODAY)
+        self.assertEqual(
+            {k: str(v.rate) for k, v in result.items()},
+            {"USD": "1400", "EUR": "1450.5", "JPY": "10", "GBP": "0.000001", "TWD": "40"},
+        )
+        self.store.set_rates(result)
+        output = StringIO()
+        with redirect_stdout(output):
+            report(self.session.view(1500000))
+        self.assertIn("USD 1단위 = 1400원", output.getvalue())
+        self.assertNotIn("E+", output.getvalue())
+        # Legacy scientific notation already stored in SQLite also loads cleanly.
+        self.store.db.execute(
+            "UPDATE rates SET data=? WHERE code='USD'",
+            (json.dumps({"day": TODAY.isoformat(), "rate": "1.4E+3", "source": "Frankfurter"}),),
+        )
+        self.assertEqual(str(self.store.rates()[0]["USD"].rate), "1400")
 
     def test_newest_published_business_day_per_currency(self):
         monday = date(2026, 12, 21)

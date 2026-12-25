@@ -32,6 +32,21 @@ def _priority(row):
     return _observation_order(row), False in flags, None in flags
 
 
+def _supersedes(new, old):
+    if new.source != old.source and "공개 페이지" in (new.source, old.source):
+        if new.source == "공개 페이지" and new.blocked and not old.blocked:
+            return False
+        if old.source == "공개 페이지" and old.blocked and not new.blocked:
+            return True
+        if new.observed == old.observed and bool(new.checked_at) != bool(old.checked_at):
+            new_unavail = False in (new.available, new.korea_delivery_or_pickup)
+            old_unavail = False in (old.available, old.korea_delivery_or_pickup)
+            if new_unavail != old_unavail:
+                return new_unavail
+            return new.source == "직접 입력"
+    return _priority(new) >= _priority(old)
+
+
 def _current_quotes(rows):
     current = {}
     for row in rows:
@@ -39,7 +54,7 @@ def _current_quotes(rows):
         kind = row.source if row.source in ("해외 공개 페이지", "가상") else "견적"
         ident = _quote_key(row), kind
         old = current.get(ident)
-        if old is None or _priority(row) >= _priority(old):
+        if old is None or _supersedes(row, old):
             current[ident] = row
     sold = {
         (r.bottle, market.listing_key(r.url)): r
@@ -195,6 +210,8 @@ class Session:
             row = parse_row(request["row"], self.barcode_index())
             if row.source == "가상":
                 raise ValueError("가상 자료는 직접 저장할 수 없습니다.")
+            if not row.checked_at and row.observed == date.today():
+                row = replace(row, checked_at=datetime.now().astimezone().isoformat(timespec="microseconds"))
             self.store.save([row])
             self.imported = [x for x in self.imported if _quote_key(x) != _quote_key(row)]
             self.message = "견적을 이 PC에 저장했습니다."

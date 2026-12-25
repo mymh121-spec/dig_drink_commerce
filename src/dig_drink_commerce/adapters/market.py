@@ -13,12 +13,12 @@ from html.parser import HTMLParser
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlsplit
-from urllib.request import urlopen as python_open
 from urllib.response import addinfourl
 
 from .. import engine
 from ..comparison import Offer
 from . import barcodes, korean, releases
+from ._http import open_no_redirect as python_open
 from .releases import BOTTLES
 
 DOMESTIC = [
@@ -107,7 +107,7 @@ class Page(HTMLParser):
         self.lines = []
         self.products = []
         self.heading = None
-        self.ignore = False
+        self._ignore_depth = 0
         self.schema = False
 
     def feed(self, data):
@@ -123,12 +123,15 @@ class Page(HTMLParser):
         if tag == "h1" and self.heading is None:
             self.heading = len(self.lines)
         if tag in ("script", "style", "noscript", "svg"):
-            self.ignore = True
-            self.schema = tag == "script" and dict(attrs).get("type") == "application/ld+json"
+            self._ignore_depth += 1
+            if tag == "script":
+                self.schema = dict(attrs).get("type") == "application/ld+json"
 
     def handle_endtag(self, tag):
         if tag in ("script", "style", "noscript", "svg"):
-            self.ignore = self.schema = False
+            self._ignore_depth = max(0, self._ignore_depth - 1)
+            if tag == "script":
+                self.schema = False
 
     def handle_data(self, data):
         if self.schema:
@@ -139,7 +142,7 @@ class Page(HTMLParser):
             for item in obj if isinstance(obj, list) else [obj]:
                 if isinstance(item, dict) and item.get("@type") == "Product":
                     self.products.append(item)
-        if not self.ignore and data.strip():
+        if not self._ignore_depth and data.strip():
             self.lines.append(" ".join(data.split()))
 
 
@@ -200,9 +203,12 @@ def _refresh_daily():
     for i, url in enumerate(DOMESTIC):
         try:
             with urlopen(url, timeout=8) as response:
-                if response.geturl().split("?")[0] != url.split("?")[0]:
+                if response.geturl() != url:
                     raise ValueError("주소 변경")
-                html = response.read(2_000_000).decode("utf-8")
+                raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise ValueError("문서 크기 초과")
+            html = raw.decode("utf-8")
             now = datetime.now().astimezone()
             offers.append(
                 replace(read_daily(i, html, now.date()), checked_at=now.isoformat(timespec="seconds"))

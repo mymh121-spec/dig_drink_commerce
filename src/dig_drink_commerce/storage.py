@@ -38,7 +38,7 @@ def unpack(raw):
 
 
 def history_trend(observations):
-    """Latest twelve observations for this spec, one minimum per observed day."""
+    """Latest twelve observed days for this spec, one minimum per observed day."""
     rows = [(r["day"], r["total"]) for r in observations]
     if not rows:
         return None
@@ -117,7 +117,10 @@ class Store:
         rates, failed = {}, set()
         for code, raw, err in self.db.execute("SELECT * FROM rates"):
             v = json.loads(raw)
-            rates[code] = Rate(Decimal(v["rate"]), date.fromisoformat(v["day"]), v["source"])
+            rate = Decimal(v["rate"])
+            if rate.as_tuple().exponent > 0:
+                rate = rate.quantize(Decimal(1))
+            rates[code] = Rate(rate, date.fromisoformat(v["day"]), v["source"])
             if err:
                 failed.add(code)
         return rates, failed
@@ -177,9 +180,13 @@ class Store:
             "SELECT day,seller,total,source FROM history WHERE spec=? ORDER BY day DESC,id DESC LIMIT 12",
             (spec,),
         )
+        daily = self.db.execute(
+            "SELECT day, MIN(total) AS total FROM history WHERE spec=? GROUP BY day ORDER BY day DESC LIMIT 12",
+            (spec,),
+        )
         observations = [dict(r) for r in history]
         return {
-            "trend": history_trend(observations),
+            "trend": history_trend(daily),
             "target": watch[0] if watch else None,
             "triggered": bool(watch and watch[1]),
             "history": observations,

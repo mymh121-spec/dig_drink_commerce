@@ -82,15 +82,16 @@ function bindTax() {
   let revision = 0;
   const clear = () => {
     revision++;
-    const domestic = fields.method.value === "국내 택배";
-    const forward = fields.method.value === "배대지";
-    if (forward) fields.tax_mode.value = "manual";
+    const method = fields.method.value;
+    const domestic = method === "국내 택배";
+    const forward = method === "배대지";
+    const direct = method === "직배송";
+    if (!direct) fields.tax_mode.value = "manual";
     if (domestic) {
-      fields.tax_mode.value = "manual";
       fields.currency.value = "KRW";
       fields.krw_per_unit.value = "";
     }
-    for (const option of fields.tax_mode.options) option.disabled = (domestic || forward) && option.value !== "manual";
+    for (const option of fields.tax_mode.options) option.disabled = !direct && option.value !== "manual";
     for (const option of fields.currency.options) option.disabled = domestic && option.value !== "KRW";
     fields.krw_per_unit.disabled = domestic;
     const manual = fields.tax_mode.value === "manual";

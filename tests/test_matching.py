@@ -5,7 +5,7 @@ import json
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import asdict, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import permutations
 
@@ -227,6 +227,66 @@ class MatchingTests(unittest.TestCase):
         self.load([quote()])
         state = self.session.action({"op": "save", "row": quote(method="국내 택배", shipping=3000)})
         self.assertEqual(eligible(state), [90000, 93000])
+
+    def test_same_day_manual_save_and_import_beat_public_listing(self):
+        earlier = datetime.combine(TODAY, datetime.min.time()).astimezone().isoformat(timespec="seconds")
+        url = market.storefronts()[korean.SOL][korean.DAMHWA]
+        public = replace(
+            parse_row(
+                quote(
+                    korean.SOL,
+                    seller=korean.DAMHWA,
+                    region="일반 지역",
+                    method="국내 택배",
+                    price=9000,
+                    shipping=None,
+                    url=url,
+                    checked_at=earlier,
+                )
+            ),
+            source="공개 페이지",
+        )
+        manual_payload = quote(
+            korean.SOL,
+            seller=korean.DAMHWA,
+            region="일반 지역",
+            method="국내 택배",
+            price=9000,
+            shipping=2500,
+            url=url,
+        )
+        self.store.save([public])
+        state = self.session.action({"op": "save", "row": manual_payload})
+        self.assertEqual(eligible(state, korean.SOL), [11500])
+        saved_manual = next(r for r in self.store.offers() if r.source == "직접 입력")
+        self.assertTrue(saved_manual.checked_at)
+
+        # JSON-imported manual quote without checked_at should not be hidden by a same-day public row.
+        self.store.db.execute("DELETE FROM offers")
+        self.store.save([public])
+        self.assertEqual(eligible(self.load([manual_payload]), korean.SOL), [11500])
+        # A failed public refresh must never hide an unblocked manual quote.
+        self.store.save([replace(public, blocked="조회 실패 · 이전 참고가")])
+        self.assertEqual(eligible(self.load([manual_payload]), korean.SOL), [11500])
+        # Explicit sold-out on a same-day public page still wins over an untimestamped import.
+        self.store.save([replace(public, available=False)])
+        self.assertEqual(eligible(self.load([manual_payload]), korean.SOL), [])
+
+        # A newer UI save after an earlier sold-out overseas listing must not stay blocked.
+        r = next(x for x in RELEASES.values() if x.seller == "Single Cask Nation")
+        sold_row = replace(
+            parse_row(quote(r.bottle, seller=r.seller, price=90000, method="배대지", url=r.url)),
+            source="해외 공개 페이지",
+            method="현지 판매",
+            available=False,
+            confirmed=False,
+            checked_at=earlier,
+        )
+        self.store.save([sold_row])
+        restocked = self.session.action(
+            {"op": "save", "row": quote(r.bottle, seller=r.seller, price=90000, method="배대지", url=r.url)}
+        )
+        self.assertEqual(eligible(restocked, r.bottle), [90000])
 
     def test_cli_price_order_keeps_miniature_separate(self):
         view = self.load(

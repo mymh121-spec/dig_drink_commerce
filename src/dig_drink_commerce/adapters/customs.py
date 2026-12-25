@@ -4,9 +4,10 @@ import re
 from datetime import date
 from decimal import Decimal
 from http.client import HTTPException
-from urllib.request import urlopen
+from urllib.error import HTTPError
 
 from .. import engine
+from ._http import open_no_redirect as urlopen
 from .drink import catalog
 
 KCS = "https://www.customs.go.kr/kcs/ad/tax/BuyTaxCalculation.do?mi=2853"
@@ -38,6 +39,10 @@ def fetch_rates():
             if response.geturl() != KCS:
                 raise ValueError("관세청 주소 변경 · 직접 입력하세요.")
             rates = parse_rates(response.read(500_000).decode())
+    except HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise ValueError("관세청 주소 변경 · 직접 입력하세요.") from None
+        raise ValueError("관세청 연결 실패 · 과세환율을 직접 입력하세요.") from None
     except (HTTPException, OSError, UnicodeError):
         raise ValueError("관세청 연결 실패 · 과세환율을 직접 입력하세요.") from None
     # The public calculator does not supply a machine-readable effective date.
@@ -52,7 +57,7 @@ def _amount(value, label, zero=False):
     raise ValueError(f"{label}을 확인하세요.")
 
 
-def prepare(row):
+def prepare(row, catalog_id=None):
     """Recalculate from primary inputs, ignoring any client-provided tax result."""
     if row.get("method") != "직배송" or row.get("region") not in ("한국", "대한민국", "KR"):
         raise ValueError("국내로 직배송할 때만 계산합니다. 배송 국가에 대한민국을 입력하세요.")
@@ -63,15 +68,18 @@ def prepare(row):
     ml = row.get("ml")
     if type(ml) is not int or not 1 <= ml <= 100000:
         raise ValueError("한 병의 용량을 확인하세요.")
-    category = catalog()[row["catalog_id"]].category
-    currency = row["currency"]
+    pid = row.get("catalog_id") if catalog_id is None else catalog_id
+    if pid not in catalog():
+        raise ValueError("제품을 확인하세요.")
+    category = catalog()[pid].category
+    currency = row.get("currency")
     if currency not in (*CODES, "KRW"):
         raise ValueError("상품 통화를 확인하세요.")
     fx = _amount(row.get("customs_rate"), "상품 과세환율")
     usd = _amount(row.get("customs_usd"), "달러 과세환율")
     if (currency == "USD" and usd != fx) or (currency == "KRW" and fx != 1):
         raise ValueError("USD 또는 KRW 과세환율이 일치하지 않습니다.")
-    checked = date.fromisoformat(row["tax_day"])
+    checked = date.fromisoformat(row.get("tax_day") or "")
     price = _amount(row.get("price"), "물품 가격")
     freight = _amount(row.get("shipping"), "구분된 국제운임과 보험료 합계", zero=True)
     entered = row.get("duty_pct")

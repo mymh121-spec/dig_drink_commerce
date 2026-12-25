@@ -152,7 +152,7 @@ def _parse(row, resolved, index):
         if not flag("tax_confirmed", False):
             raise ValueError("세액과 과세환율 확인이 필요합니다.")
         day("tax_day")
-        job = customs.prepare(row)
+        job = customs.prepare(row, catalog_id=pid)
     elif row.get("tax") or any(
         row.get(k) not in ("", None) for k in ("customs_rate", "customs_usd", "duty_pct", "tax_day")
     ):
@@ -231,7 +231,7 @@ def parse_offers(raw, index=None):
             offers[i] = offer
             if job is not None:
                 jobs[i] = job
-        except (TypeError, ValueError, InvalidOperation) as exc:
+        except (TypeError, ValueError, KeyError, InvalidOperation) as exc:
             errors[i] = str(exc)
     if jobs:
         for i, result in zip(jobs, customs.calculate(jobs.values()), strict=True):

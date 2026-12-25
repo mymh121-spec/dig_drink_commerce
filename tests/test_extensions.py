@@ -5,8 +5,12 @@ from dataclasses import asdict, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.response import addinfourl
 
+from dig_drink_commerce import engine
 from dig_drink_commerce.adapters import customs, freellmapi, market, rates
 from dig_drink_commerce.adapters.drink import catalog
 from dig_drink_commerce.adapters.offers import BOTTLES, parse_offers, parse_row
@@ -127,6 +131,25 @@ class TaxTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 customs.parse_rates(bad)
 
+    def test_tax_with_product_name_and_gtin_without_catalog_id(self):
+        by_name = sample(product_name="탐나불린 셰리 캐스크 700ml")
+        del by_name["catalog_id"]
+        by_gtin = sample(**asdict(BOTTLES[2]), gtin="5010327000176")
+        del by_gtin["catalog_id"]
+        broken = sample(product_name="없는 제품")
+        del broken["catalog_id"]
+        rows, errors = parse_offers(json.dumps([by_name, broken, by_gtin]))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(rows[0].bottle, BOTTLES[0])
+        self.assertEqual(rows[0].tax["total"], 159120)
+        self.assertEqual(rows[1].bottle, BOTTLES[2])
+        self.assertEqual(rows[1].tax["total"], 159120)
+        missing = sample()
+        del missing["catalog_id"]
+        with self.assertRaises(ValueError):
+            customs.estimate(missing)
+
 
 class OverseasTests(unittest.TestCase):
     def read(self, shop=market.WHISKYSITE, detail="", change=None):
@@ -183,6 +206,56 @@ class OverseasTests(unittest.TestCase):
             s.update()
         self.assertIn(manual, s.quotes())
         self.assertTrue(next(x for x in s.quotes() if x.source == live.source).blocked)
+
+    def test_python_urlopen_blocks_redirects_and_daily_checks(self):
+        seen = []
+
+        class Redirector(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                seen.append(self.path)
+                if self.path == "/start":
+                    self.send_response(302)
+                    self.send_header("Location", "/secret")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"secret")
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Redirector) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            origin = f"http://127.0.0.1:{server.server_port}/start"
+            try:
+                with patch.object(engine, "core", None), self.assertRaises(HTTPError) as ctx:
+                    market.urlopen(origin, timeout=5)
+                self.assertEqual(ctx.exception.code, 302)
+                with patch.object(customs, "KCS", origin), self.assertRaisesRegex(ValueError, "주소 변경"):
+                    customs.fetch_rates()
+                with patch.object(rates, "LATEST", origin), self.assertRaises(HTTPError):
+                    rates._latest(["USD"])
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(seen, ["/start", "/start", "/start"])
+
+        def changed_query(url, *, timeout):
+            return addinfourl(BytesIO(b"<html></html>"), {}, url + "?item=999999", 200)
+
+        def oversized(url, *, timeout):
+            return addinfourl(BytesIO(b"a" * 2_000_001), {}, url, 200)
+
+        with patch.object(market, "urlopen", changed_query):
+            rows, errors = market._refresh_daily()
+            self.assertFalse(rows)
+            self.assertTrue(all("주소 변경" in err for err in errors))
+        with patch.object(market, "urlopen", oversized):
+            rows, errors = market._refresh_daily()
+            self.assertFalse(rows)
+            self.assertEqual(len(errors), len(market.DOMESTIC))
 
 
 FILTER = {"category": "위스키", "include": ["바닐라"], "exclude": ["피트"], "budget_krw": 150000}
