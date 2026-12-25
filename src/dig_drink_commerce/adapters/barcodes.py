@@ -2,13 +2,13 @@
 
 import base64
 import json
-import re
 from decimal import Decimal, InvalidOperation
 from http.client import HTTPException
 from io import BytesIO
 from urllib.error import HTTPError
 
 from .. import engine
+from . import volumes
 from ._http import open_no_redirect
 
 FIELDS = {"gtin": 0, "gtin8": 8, "gtin12": 12, "gtin13": 13, "gtin14": 14, "ean": 0, "upc": 12, "barcode": 0}
@@ -17,7 +17,6 @@ OFF_HEADERS = {
     "User-Agent": "dig-drink-commerce/0.12.0 (+https://github.com/mymh121-spec/dig_drink_commerce)",
     "Accept": "application/json",
 }
-_QUANTITY = re.compile(r"([0-9]{1,6}(?:[.,][0-9]{1,3})?)\s*(ml|cl|l)\b", re.IGNORECASE | re.ASCII)
 
 
 def _python_code(raw):
@@ -132,21 +131,14 @@ def read_photo(encoded):
 
 
 def _parse_ml(product):
-    candidates = [str(product.get("quantity") or "")]
+    candidates = []
+    if product.get("quantity"):
+        candidates.append(str(product["quantity"]))
     qty, unit = product.get("product_quantity"), product.get("product_quantity_unit")
-    if qty not in (None, "") and unit:
+    if qty not in (None, "") and not isinstance(qty, bool) and unit:
         candidates.append(f"{qty} {unit}")
-    for text in candidates:
-        found = _QUANTITY.search(text)
-        if not found:
-            continue
-        try:
-            value = Decimal(found[1].replace(",", ".")) * {"ml": 1, "cl": 10, "l": 1000}[found[2].lower()]
-            if value == int(value) and 1 <= int(value) <= 100000:
-                return int(value)
-        except InvalidOperation:
-            continue
-    return None
+    parsed = {ml for text in candidates if (ml := volumes.parse_single_volume(text)) is not None}
+    return parsed.pop() if len(parsed) == 1 else None
 
 
 def _parse_abv_tenths(product):

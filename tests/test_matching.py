@@ -90,6 +90,54 @@ class MatchingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "product_name"):
             parse_row({**litre, "ml": 1})
 
+    def test_cl_and_litre_inputs_group_with_ml_and_reject_conflicts(self):
+        from dig_drink_commerce.comparison import group_quotes
+
+        variants = [
+            {"volume": "70cL", "product_name": "글렌피딕 12년 70cL"},
+            {"volume": "0.7L", "product_name": "글렌피딕 12년 0.7L"},
+            {"volume": "0,70 ltr", "product_name": "글렌피딕 12년 0,70 ltr"},
+            {"volume": "0.7 Liter", "product_name": "글렌피딕 12년 0.7 Liter"},
+            {"volume": "0.7ℓ", "product_name": "글렌피딕 12년 0.7ℓ"},
+            {"volume": "700㎖", "product_name": "글렌피딕 12년 700㎖"},
+            {"volume": "0.7리터", "product_name": "글렌피딕 12년 0.7리터"},
+            {"volume": "70센티리터", "product_name": "글렌피딕 12년 70센티리터"},
+            {"volume": "7dL"},
+            {"dl": 7},
+            {"cl": 70},
+            {"l": "0.7"},
+            {"l": 0.7},
+        ]
+        offers = []
+        for spec_fields in variants:
+            row = quote(**spec_fields)
+            del row["ml"]
+            offers.append(parse_row(row))
+        self.assertEqual(list(group_quotes(offers)), [BASE])
+
+        sol_cl = quote(korean.SOL, cl="37.5", product_name="솔송주 37.5cL")
+        del sol_cl["ml"]
+        sol_l = quote(korean.SOL, l="0.375", product_name="솔송주 0.375L")
+        del sol_l["ml"]
+        self.assertEqual(parse_row(sol_cl).bottle, korean.SOL)
+        self.assertEqual(parse_row(sol_l).bottle, korean.SOL)
+
+        magnum = quote(l="1.75")
+        del magnum["ml"]
+        self.assertEqual(parse_row(magnum).bottle.ml, 1750)
+
+        for bad in [
+            quote(ml=700, volume="75cL"),
+            quote(ml=700, cl=75),
+            quote(ml=700, l="0.75"),
+            {**{k: v for k, v in quote().items() if k != "ml"}, "volume": "700.5mL"},
+            {**{k: v for k, v in quote().items() if k != "ml"}, "volume": "0.0005L"},
+            {**{k: v for k, v in quote().items() if k != "ml"}, "volume": "6 x 330ml"},
+            {**{k: v for k, v in quote().items() if k != "ml"}, "volume": "70cl + 5cl"},
+        ]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_row(bad)
+
     def test_strength_in_alias_and_ambiguous_barrel(self):
         good = quote(korean.GAM360, product_name="감홍로 40도 360ml")
         self.assertEqual(parse_row(good).bottle, korean.GAM360)

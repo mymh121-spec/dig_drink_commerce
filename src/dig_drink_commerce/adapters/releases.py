@@ -9,7 +9,7 @@ from pathlib import Path
 from ddc_drink_core.catalog import Product
 
 from ..comparison import Bottle, Offer
-from . import barcodes, world
+from . import barcodes, volumes, world
 
 # Standard releases shared by the Korean shops and the international listings.
 BOTTLES = [
@@ -177,7 +177,7 @@ def _shopify(r, products, lines, today):
             raise ValueError("병입 수량 또는 도수 변경")
         action = "Add to basket"
     else:
-        if f"{r.ml // 10}cl / {strength}" not in lines or not any(
+        if not any(volumes.matches_slash_spec(line, r.ml, strength) for line in lines) or not any(
             lines[i : i + 2] == ["Cask number", r.cask] for i in range(len(lines))
         ):
             raise ValueError("캐스크 또는 규격 변경")

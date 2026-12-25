@@ -5,6 +5,8 @@ from datetime import date
 from decimal import Decimal
 from urllib.parse import unquote
 
+from . import volumes
+
 JP = "Shinanoya"
 TW = "Plus9"
 DJ = "DJ9"
@@ -111,7 +113,8 @@ def _japan(r, html, lines, price, stock):
     size = block[block.index("Volume(容量)") + 1]
     # The Teeling page abbreviates the volume as '700m'. WB 271772 confirms this exact cask.
     _require(
-        size == f"{r.ml}ml" or (r.wbid == "271772" and r.ml == 700 and size == "700m" and "#29134" in block)
+        volumes.parse_single_volume(size) == r.ml
+        or (r.wbid == "271772" and r.ml == 700 and size == "700m" and "#29134" in block)
     )
     return _stock(
         stock,
@@ -128,7 +131,9 @@ def _local_euro(r, html, lines):
         (cents,) = re.findall(r'"product":\{"id":3997,[^{}]{0,180}"priceCents":(\d+),"currency":"EUR"', html)
         price = _amount(Decimal(cents) / 100)
         detail = lines[: lines.index("Prodotti correlati") if "Prodotti correlati" in lines else 22]
-        _require(f"{r.ml // 10}cl" in detail and f"{r.abv_tenths / 10}%".replace(".", ",") in detail)
+        _require(
+            volumes.has_volume_line(detail[1:], r.ml) and f"{r.abv_tenths / 10}%".replace(".", ",") in detail
+        )
         amounts = [detail[i + 1] for i, x in enumerate(detail[:-1]) if x == "€"]
         _require(amounts and amounts[-1] == f"{price:.2f}".replace(".", ","))
         sold = "Esaurito" in detail or "Non disponibile" in detail
@@ -136,7 +141,7 @@ def _local_euro(r, html, lines):
     (amount,) = re.findall(r'<meta itemprop="price"\s+content="([^"]+)"', html)
     price = _amount(amount)
     _require(re.search(r'<meta itemprop="priceCurrency"\s+content="EUR"', html))
-    _require(f"{price:.2f} €".replace(".", ",") in lines[:5] and "0.7 Liter" in lines[:8])
+    _require(f"{price:.2f} €".replace(".", ",") in lines[:5] and volumes.has_volume_line(lines[1:8], r.ml))
     (status,) = re.findall(r'<link itemprop="availability" href="https?://schema.org/(\w+)"', html)
     return price, _stock({"InStock": True, "OutOfStock": False}.get(status), "In den Warenkorb" in lines[:25])
 
@@ -153,23 +158,31 @@ def read(r, html, page, today):
     if seller in (TW, DJ):
         _require(r.title in lines[:2] and price == int(price))
         if seller == TW:
-            _require(f"$ {price:,}" in lines[:10] and lines[2].startswith(f"{r.ml}ml "))
+            _require(f"$ {price:,}" in lines[:10] and volumes.leading_volume_ml(lines[2]) == r.ml)
             _require(f"{r.abv_tenths / 10:g}°" in lines[:25] and "立即詢價" in lines[:15])
         else:
             _require(next((x for x in lines[:14] if x.startswith("NT$")), None) == f"NT${int(price):,}")
-            _require(f"容量 :{r.ml}ml" in lines and f"酒精濃度:{r.abv_tenths / 10:g}%" in lines)
+            _require(
+                any(volumes.has_labeled_volume(x, "容量", r.ml) for x in lines)
+                and f"酒精濃度:{r.abv_tenths / 10:g}%" in lines
+            )
             _require("酒精類商品不能直接購買" in lines[:10])
         return price, False if stock is False else None
     _require(lines[0] == r.title)
     if seller == FR:
-        _require(f"{r.abv_tenths / 10:g}%" in lines[:6] and f"{r.ml // 10}cL" in lines[:6])
+        _require(f"{r.abv_tenths / 10:g}%" in lines[:6] and volumes.has_volume_line(lines[1:6], r.ml))
         _require(
             f"{price:.2f} €" in lines[:10]
             and re.search(rf"(?:n°|#)\s*{re.escape(r.cask)}(?![\w/])", " ".join(lines))
         )
         stock = _stock(stock, "Ajouter au panier" in lines)
     elif seller == US:
-        _require(any(x.endswith(f"| {r.ml}ml") for x in page.lines[: page.heading + 10]))
+        _require(
+            any(
+                "|" in x and volumes.parse_single_volume(x.rsplit("|", 1)[1]) == r.ml
+                for x in page.lines[: page.heading + 10]
+            )
+        )
         _require(f"${price:.2f}" in lines[:12])
         _require(lines[lines.index("Cask #") + 1] == r.cask)
         _require(lines[lines.index("Total Bottles") + 1] == str(r.outturn))

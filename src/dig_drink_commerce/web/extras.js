@@ -149,6 +149,7 @@ function bindTax() {
         "bottles",
         "price",
         "ml",
+        "volume_unit",
         "shipping",
       ].includes(name)
     )
@@ -186,7 +187,7 @@ function bindTax() {
     const row = {
       ...taxData(d),
       catalog_id: current.id,
-      ml: Number(d.ml),
+      ml: typeof volumeToMl === "function" ? volumeToMl(d.ml, d.volume_unit) : Number(d.ml),
       bottles: Number(d.bottles),
       currency: d.currency,
       method: d.method,

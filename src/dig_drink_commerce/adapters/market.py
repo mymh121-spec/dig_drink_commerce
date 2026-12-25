@@ -17,7 +17,7 @@ from urllib.response import addinfourl
 
 from .. import engine
 from ..comparison import Offer
-from . import barcodes, korean, releases
+from . import barcodes, korean, releases, volumes
 from ._http import open_no_redirect as python_open
 from .releases import BOTTLES
 
@@ -195,7 +195,7 @@ def read_daily(index, html, today):
         raise ValueError("금액 확인 필요")
     bottle = BOTTLES[index]
     details = " ".join(lines[pos : pos + 140]).lower()
-    if not re.search(rf"용량\s*{bottle.ml}\s*ml\b", details) or not re.search(
+    if not volumes.has_labeled_volume(details, "용량", bottle.ml) or not re.search(
         _abv_regex(bottle.abv_tenths), details
     ):
         raise ValueError("규격 확인 필요")
@@ -426,14 +426,16 @@ def _read_overseas(shop, listing, html, today):
     strength = f"{bottle.abv_tenths / 10:g}%"
     if shop == WHISKYSITE:
         currency, symbol = "EUR", "€"
-        title = f"{name} 0,70 ltr {strength}"
+        title = f"{name} {volumes.format_dutch_ltr(bottle.ml)} {strength}"
         schema_name = name.split()[0] + " " + title
         note = "네덜란드 세금 포함 표시가 · 한국행 결제 시 현지 세금 제외 여부와 운임을 확인하세요."
     else:
         currency, symbol = "GBP", "£"
         title = schema_name = f"{name} {strength}"
         note = "영국 VAT 제외 표시가 · 한국행 판매가와 운임을 확인하세요."
-        if not re.search(r"Size\s*:?\s*70cl\b", text) or not re.search(rf"ABV\s*:?\s*{strength}", text):
+        if not volumes.has_labeled_volume(text, "Size", bottle.ml) or not re.search(
+            rf"ABV\s*:?\s*{re.escape(strength)}", text
+        ):
             raise ValueError("규격 변경")
     items = [p for p in page.products if p.get("name") == schema_name]
     if len(items) != 1 or not text.startswith(title) or page.lines[page.heading] != title:

@@ -146,6 +146,18 @@ class WorldTests(unittest.TestCase):
             r = listing(seller)
             with self.subTest(seller=seller), self.assertRaises(ValueError):
                 read(r, fixture(r).replace(old, new))
+        # Equivalent L / cL / mL notations for the same 700 mL bottle pass validation.
+        for seller, old, eq in [
+            (world.DE, "0.7 Liter", "0,70 L"),
+            (world.FR, "70cL", "0.7L"),
+            (world.JP, "700ml", "70cl"),
+            (world.US, "700ml", "70cl"),
+        ]:
+            r = listing(seller)
+            self.assertEqual(read(r, fixture(r).replace(old, eq)).bottle, r.bottle)
+        de = listing(world.DE)
+        with self.assertRaises(ValueError):
+            read(de, fixture(de).replace("<p>0.7 Liter</p>", "<p>0.7 Liter</p><p>0.5 Liter</p>"))
 
     def test_krw_base_reciprocal_and_fallback(self):
         data = [

@@ -499,7 +499,11 @@ function form(title, hint, fields, send) {
   );
   $("form").onsubmit = async (e) => {
     e.preventDefault();
-    const req = send(Object.fromEntries(new FormData(e.target)));
+    const entries = Object.fromEntries(new FormData(e.target));
+    if ("ml" in entries && !Number.isInteger(volumeToMl(entries.ml, entries.volume_unit))) {
+      return error("용량과 단위를 확인하세요. 1mL 단위로 환산되는 양수만 지원합니다.");
+    }
+    const req = send(entries);
     if (await call(req.op, req)) {
       closeModal();
       if (req.op === "save") {
@@ -517,6 +521,36 @@ function form(title, hint, fields, send) {
       }
     }
   };
+  bindVolumeUnit($("form"));
+}
+const UNIT_FACTORS = { ml: 1, cl: 10, dl: 100, l: 1000 };
+function volumeToMl(raw, unit = "ml") {
+  const text = String(raw ?? "").trim().replace(",", ".");
+  if (!/^\d{1,6}(?:\.\d{1,4})?$/.test(text)) return NaN;
+  const factor = UNIT_FACTORS[unit] || 1;
+  const [whole, frac = ""] = text.split(".");
+  if (unit === "ml" && frac && !/^0+$/.test(frac)) return NaN;
+  const micro = (Number(whole) * 10000 + Number(frac.padEnd(4, "0"))) * factor;
+  if (micro % 10000 !== 0) return NaN;
+  const ml = micro / 10000;
+  return ml >= 1 && ml <= 100000 ? ml : NaN;
+}
+function bindVolumeUnit(formEl) {
+  const mlInput = formEl?.elements?.ml,
+    unitSelect = formEl?.elements?.volume_unit;
+  if (!mlInput || !unitSelect) return;
+  let prevUnit = unitSelect.value;
+  const syncUnit = () => {
+    const nextUnit = unitSelect.value;
+    if (nextUnit === prevUnit) return;
+    const currentMl = volumeToMl(mlInput.value, prevUnit);
+    if (Number.isInteger(currentMl)) {
+      mlInput.value = String(Number((currentMl / UNIT_FACTORS[nextUnit]).toFixed(4)));
+    }
+    prevUnit = nextUnit;
+  };
+  unitSelect.addEventListener("input", syncUnit);
+  unitSelect.addEventListener("change", syncUnit);
 }
 const input = (name, title, value = "", opts = "") =>
   `<label>${title}<input name="${name}" value="${esc(value)}" ${opts}></label>`;
@@ -527,7 +561,7 @@ const decimal = 'type="number" min="0" step="0.000001"';
 function specFields(b = {}) {
   return (
     input("edition", "출시판", b.edition, "required") +
-    input("ml", "용량 (mL)", b.ml, number) +
+    `<label>용량<span class="unitInput"><input name="ml" value="${esc(b.ml ?? "")}" type="number" min="0.001" max="100000" step="any" required><select name="volume_unit" aria-label="용량 단위"><option value="ml" selected>mL</option><option value="cl">cL</option><option value="l">L</option></select></span></label>` +
     input(
       "abv",
       "도수 (%)",
@@ -548,7 +582,7 @@ function specData(d) {
     cask: d.cask.trim(),
     catalog_id: current.id,
     edition: d.edition.trim(),
-    ml: Number(d.ml),
+    ml: volumeToMl(d.ml, d.volume_unit),
     vintage: d.vintage.trim(),
   };
 }

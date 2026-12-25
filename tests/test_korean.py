@@ -112,6 +112,18 @@ class KoreanShopTests(unittest.TestCase):
             ):
                 with self.subTest(shop=listing.seller, change=change), self.assertRaises(ValueError):
                     read(listing, 9500, 3000, **change)
+        # Equivalent cL / L labels on the page are accepted for the exact 375 mL bottle.
+        for listing in (K_SOL, S_SOL):
+            for eq in ("37.5cl", "0.375L"):
+                self.assertEqual(
+                    read(
+                        listing,
+                        9500 if listing is K_SOL else 9000,
+                        3000 if listing is K_SOL else 2500,
+                        modify=lambda s, eq=eq: s.replace("용량 375ml", f"용량 {eq}"),
+                    ).bottle,
+                    korean.SOL,
+                )
 
     def test_only_fixed_urls_and_stop_on_limit(self):
         fetch = Mock()

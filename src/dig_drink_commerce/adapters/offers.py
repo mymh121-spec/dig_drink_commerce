@@ -9,25 +9,17 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from ..comparison import Bottle, Offer
-from . import barcodes, customs, market, rates
+from . import barcodes, customs, market, rates, volumes
 from .drink import catalog, match_names
 from .releases import BOTTLES, RELEASES
 
 __all__ = ["BOTTLES", "CURRENCIES", "parse_offers", "parse_row"]
 
 CURRENCIES = ("KRW", *rates.CODES)
-VOLUME = re.compile(r"(?<![\d.,])([0-9]{1,6}(?:[.,][0-9]{1,3})?)\s*(ml|cl|l)$", re.IGNORECASE | re.ASCII)
 STRENGTH = re.compile(r"(?<![\d.,])([0-9]{1,3}(?:[.,][0-9]{1,2})?)\s*(?:도|%)$")
 
 
-def _millilitres(volume):
-    digits, unit = volume[1].replace(",", "."), volume[2].lower()
-    if unit == "ml" and "." in digits:
-        # An integer mL field cannot represent fractions. Accept grouped thousands explicitly.
-        if not re.fullmatch(r"[1-9][0-9]{0,2}\.[0-9]{3}", digits):
-            return None
-        return int(digits.replace(".", ""))
-    return Decimal(digits) * {"ml": 1, "cl": 10, "l": 1000}[unit]
+_row_ml = volumes.extract_row_ml
 
 
 def _resolve(rows):
@@ -37,14 +29,19 @@ def _resolve(rows):
     for i, row in enumerate(rows):
         if not isinstance(row, dict) or "product_name" not in row:
             continue
+        try:
+            expected_ml = _row_ml(row)
+        except (TypeError, ValueError):
+            expected_ml = None
         raw = row["product_name"]
         name = unicodedata.normalize("NFKC", raw).strip() if isinstance(raw, str) and len(raw) <= 300 else ""
-        volume = VOLUME.search(name)
-        if volume:
-            if _millilitres(volume) != row.get("ml"):
+        trailing = volumes.parse_trailing_volume(name)
+        if trailing:
+            parsed_ml, start, normed = trailing
+            if parsed_ml is None or parsed_ml != expected_ml:
                 continue
-            full_names[i] = name
-            name = name[: volume.start()].rstrip()
+            full_names[i] = normed
+            name = normed[:start].rstrip()
         # Keep the strength in the alias. A known name such as 감홍로 40도 also asserts the ABV.
         strength = STRENGTH.search(name)
         if strength and Decimal(strength[1].replace(",", ".")) * 10 != row.get("abv_tenths"):
@@ -109,7 +106,7 @@ def _parse(row, resolved, index):
         pid = None
     fields = {
         "edition": string("edition"),
-        "ml": integer("ml", 100000),
+        "ml": _row_ml(row),
         "abv_tenths": integer("abv_tenths", 1000),
         "vintage": string("vintage", ""),
         "batch": string("batch", ""),
@@ -152,7 +149,7 @@ def _parse(row, resolved, index):
         if not flag("tax_confirmed", False):
             raise ValueError("세액과 과세환율 확인이 필요합니다.")
         day("tax_day")
-        job = customs.prepare(row, catalog_id=pid)
+        job = customs.prepare({**row, "ml": bottle.ml}, catalog_id=pid)
     elif row.get("tax") or any(
         row.get(k) not in ("", None) for k in ("customs_rate", "customs_usd", "duty_pct", "tax_day")
     ):

@@ -293,3 +293,17 @@ class BarcodeTests(unittest.TestCase):
             self.assertEqual((upc["found"], upc["ml"]), (True, 750))
             missing = barcodes.lookup_open_facts(LOCAL)
             self.assertFalse(missing["found"])
+        for qty, expected in [
+            ("1,000 ml", 1000),
+            ("0,70 ltr", 700),
+            ("0.75 Liter", 750),
+            ("37.5 cL", 375),
+            ("70 cl (700 ml)", 700),
+            ("70 cl e", 700),
+            ("700ml ℮", 700),
+            ("700.0 ml", 700),
+            ("6 x 330 ml", None),
+            ("70cl + 5cl", None),
+            ("Gift pack 700 ml", None),
+        ]:
+            self.assertEqual(barcodes._parse_ml({"quantity": qty}), expected, qty)

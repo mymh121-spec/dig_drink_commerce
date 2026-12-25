@@ -760,6 +760,11 @@ form .solid,
   align-items: center;
   gap: 10px;
 }
+.unitInput {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px;
+  gap: 6px;
+}
 @media (max-width: 900px) {
   .lead {
     display: block;

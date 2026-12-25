@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 from ..comparison import Bottle, Offer
-from . import barcodes
+from . import barcodes, volumes
 from .releases import BOTTLES
 
 KIHYA = "키햐"
@@ -190,7 +190,7 @@ def read(listing, page, today):
     bottle = listing.bottle
     abv = re.escape(f"{bottle.abv_tenths / 10:g}")
     abv_pattern = rf"도수\s*{abv}(?:\.0+)?\s*%" if bottle.abv_tenths % 10 == 0 else rf"도수\s*{abv}0*\s*%"
-    if not re.search(rf"용량\s*{bottle.ml}\s*ml\b", spec, re.IGNORECASE) or not re.search(abv_pattern, spec):
+    if not volumes.has_labeled_volume(spec, "용량", bottle.ml) or not re.search(abv_pattern, spec):
         raise ValueError("규격 변경")
     stock = {"InStock": True, "OutOfStock": False, "SoldOut": False}.get(
         str(offer.get("availability")).split("/")[-1]

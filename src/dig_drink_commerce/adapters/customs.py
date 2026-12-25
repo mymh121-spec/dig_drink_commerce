@@ -7,6 +7,7 @@ from http.client import HTTPException
 from urllib.error import HTTPError
 
 from .. import engine
+from . import volumes
 from ._http import open_no_redirect as urlopen
 from .drink import catalog
 
@@ -111,9 +112,10 @@ def prepare(row, catalog_id=None):
         raise ValueError("세금이 포함되지 않은 견적만 계산합니다.")
     if type(row.get("bottles", 1)) is not int or row.get("bottles", 1) != 1:
         raise ValueError("한 병 견적만 지원합니다.")
-    ml = row.get("ml")
-    if type(ml) is not int or not 1 <= ml <= 100000:
-        raise ValueError("한 병의 용량을 확인하세요.")
+    try:
+        ml = volumes.extract_row_ml(row)
+    except (TypeError, ValueError):
+        raise ValueError("한 병의 용량을 확인하세요.") from None
     pid = row.get("catalog_id") if catalog_id is None else catalog_id
     if pid not in catalog():
         raise ValueError("제품을 확인하세요.")
